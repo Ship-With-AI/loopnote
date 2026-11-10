@@ -132,7 +132,7 @@ Each file renders full-width in a single pane rather than as a two-sided diff. F
 
 ### Toggle Markdown rendering
 
-For Markdown files, use the **Source** and **Rendered** buttons in the file toolbar to switch between the raw text diff and a rendered preview; line comments work in either mode.
+For Markdown files, use the **Source** and **Rendered** buttons in the file toolbar to switch between the raw text diff and a rendered preview; line comments work in either mode. Markdown opens in Rendered by default for a standalone file/glob review and for an agent `files` stdin request, and for a newly added Markdown file in an uncommitted review; a modified Markdown file in an uncommitted review, and every Markdown file in a branch/worktree or exact-patch review, open in Source by default. The per-file toggle always overrides the default for the rest of the session, and the default is never persisted.
 
 ## Review changes from a coding agent
 

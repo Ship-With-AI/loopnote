@@ -55,6 +55,7 @@ import {
   type SelectorDriftState,
 } from './model/selector-drift-state.js';
 import { singlePaneSideFor } from './model/single-pane-layout.js';
+import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
 import type { DraftMutationRequest } from '../contracts/api.js';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
@@ -102,7 +103,11 @@ const PANEL_TAB_LABELS: Record<PanelTab, string> = { comments: 'Comments', summa
 const panelOpen = ref(false);
 const renderSideBySide = ref(true);
 const fileModeByFileId = shallowRef<Map<string, 'source' | 'rendered'>>(new Map());
-const activeFileMode = computed(() => fileModeByFileId.value.get(selectedContent.value?.fileId ?? '') ?? 'source');
+const activeFileMode = computed(() => fileModeByFileId.value.get(selectedContent.value?.fileId ?? '') ?? defaultFileMode({
+  isMarkdownPath: isMarkdownPath(selectedPath.value),
+  session: isStandaloneSession.value ? 'standalone' : isUncommittedSession.value ? 'uncommitted' : 'other',
+  fileStatusKind: selectedFile.value?.status.kind,
+}));
 const shellModalOpen = computed(() => shellDialog.value !== null);
 const liveMessage = ref('');
 const liveMessageVersion = ref(0);

@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import type { SessionFile } from '../../../contracts/api.js';
 import { RENAME_MAP } from '../../../domain/product-identity.js';
 import { singlePaneSideFor, wasModeKind } from '../../model/single-pane-layout.js';
+import { isMarkdownPath } from '../../model/markdown-view-default.js';
 import PathDisplay from '../PathDisplay.vue';
 import StatusBadge from '../StatusBadge.vue';
 import UiIcon from '../ui/UiIcon.vue';
@@ -81,10 +82,7 @@ const counts = computed(() => props.selectedFile !== undefined
   && props.selectedFile.deletions !== null
   ? `+${props.selectedFile.additions} −${props.selectedFile.deletions}`
   : undefined);
-const isMarkdownFile = computed(() => {
-  const path = effectivePath.value.toLowerCase();
-  return path.endsWith('.md') || path.endsWith('.markdown');
-});
+const isMarkdownFile = computed(() => isMarkdownPath(effectivePath.value));
 
 function focusFilesToggle(): void {
   filesToggle.value?.focus();
