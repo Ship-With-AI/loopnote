@@ -10,6 +10,7 @@ Give Loopnote a VS Code-shaped workbench while keeping its own canonical palette
 - VS Code Explorer and Source Control views: twisties, compact folders, right-aligned M/A/D decorations, list/tree toggle
 - VS Code comment widget (`vscode.comments` API) and the Comments panel
 - Existing Loopnote design contract: `DESIGN.md`, `src/web/styles.css :root`
+- VS Code Markdown preview (sketches 005–006): dense 14px prose, left-aligned, inside the workbench chrome
 
 ## Sketches
 
@@ -19,3 +20,5 @@ Give Loopnote a VS Code-shaped workbench while keeping its own canonical palette
 | 002 | comparison-identity | Where does the Base→Head identity live once the tall header is gone? | A: Title bar center | identity, header, status-bar |
 | 003 | explorer-tree | How should the changed-files ledger read as a VS Code side-bar view? | A: Folder tree | tree, files, side-bar |
 | 004 | comment-threads | How do inline threads, the summary, and export fit without taking diff space? | A: Inline threads + bottom panel | comments, monaco, export |
+| 005 | reading-measure | How wide should rendered Markdown prose run, and what happens to content wider than that? | C: Adjustable width (default ~75 chars, left-aligned) | markdown, rendered, typography, measure |
+| 006 | rendered-layout | What surrounds the rendered Markdown column once prose is capped? | B: Sticky outline; breadcrumb section picker when narrow | markdown, rendered, layout, outline |
