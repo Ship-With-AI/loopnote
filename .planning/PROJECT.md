@@ -10,7 +10,7 @@ A developer can accurately review repository-grounded changes chosen by a develo
 
 ## Current State
 
-**Published:** `@shipwithai/loopnote@2.1.0` is npm `latest` as of 2026-11-07. The exact CI artifact, signatures/provenance, isolated global install and literal npx consumer are verified; see the [release receipt](./quick/261107-g4w-publish-loopnote-2-1-0-through-verified-/261107-g4w-SUMMARY.md).
+**Published:** `@shipwithai/loopnote@2.2.0` is npm `latest` as of 2026-11-10, adding Rendered-by-default Markdown for artifact reviews, an adjustable reading width and a sticky heading outline (quick task 261110-l0w). The exact CI artifact, signatures/provenance, isolated global install and literal npx consumer are verified; see the [release receipt](./quick/261110-o9e-publish-verified-loopnote-2-2-0-through-/261110-o9e-SUMMARY.md). 2.1.0 receipt: [261107-g4w](./quick/261107-g4w-publish-loopnote-2-1-0-through-verified-/261107-g4w-SUMMARY.md).
 
 **Previously shipped:** v2.0 Artifact Review on 2026-11-04 (closed without a milestone audit, by operator choice). The `loopnote` command replaced `cumpa`, and existing support state migrates once from the old Cumpa path.
 
@@ -317,7 +317,7 @@ No active milestone. Carried-forward candidates remain unscheduled until `/gsd:n
 
 ## Context
 
-Loopnote has completed nine source milestones: the local browser-review-to-agent loop, a GitHub-dark accessible workspace, scalable source discovery, strict agent handoff, voluntary support, MIT distribution, canonical-token restyling, artifact review beyond committed ranges, and the v2.1 workbench redesign. The workbench is published in npm 2.1.0 through a separately approved, verified trusted-publishing run.
+Loopnote has completed nine source milestones: the local browser-review-to-agent loop, a GitHub-dark accessible workspace, scalable source discovery, strict agent handoff, voluntary support, MIT distribution, canonical-token restyling, artifact review beyond committed ranges, and the v2.1 workbench redesign. The workbench shipped in npm 2.1.0, and npm 2.2.0 adds the rendered-Markdown reading improvements; both went through separately approved, verified trusted-publishing runs.
 
 Committed comparisons remain ordered and frozen to full commit IDs: the displayed change is the merge base of those commits compared with the selected head. Since v2.0, uncommitted (Staged/Unstaged/Working tree) and standalone sessions review a content-addressed snapshot captured at launch instead; dirty bytes enter the review only through that frozen snapshot, and Refresh appends a new snapshot and reclassifies every comment.
 
@@ -420,6 +420,7 @@ Retained debt includes the default panel's below-fold Export/Finish action, the 
 | Keep v2.1 desktop-only with draft/export/agent schemas unchanged | Deliver the workbench without silently adding replies, viewed tracking or narrow-layout scope | ✓ Good — those features remain explicitly deferred |
 | Close v2.1 locally with documented debt and tagging disabled by default | Separate source completion from registry publication and optional Git tagging | ✓ Approved 2026-11-07 — source closeout only; subsequent main/tag push and npm 2.1.0 publication were separately authorized |
 | Publish 2.1.0 from one SHA-pinned CI candidate with exact-byte approval | Preserve immutable artifact custody, provenance and one-shot publication without collateral deployment | ✓ Verified 2026-11-07 — run 42365448405/1; registry/global/npx checks passed; temporary release transports revoked |
+| Publish 2.2.0 (rendered-Markdown reading improvements) through the same SHA-pinned, exact-byte-approved CI path | Ship quick-task work without a milestone while keeping artifact custody and one-shot publication | ✓ Verified 2026-11-10 — run 42851300553/1; registry/global/npx checks passed; temporary release transports revoked |
 
 ## Evolution
 
@@ -439,4 +440,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with the current product state and feedback.
 
 ---
-*Last updated: 2026-11-07 — npm 2.1.0 published and independently verified; v2.1 milestone debt retained*
+*Last updated: 2026-11-10 — npm 2.2.0 published and independently verified; v2.1 milestone debt retained*
