@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sketch 006 · Rendered layout · Loopnote</title>
+<link rel="stylesheet" href="../themes/default.css">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#050608;color:var(--text-primary);font-family:var(--font-ui);font-size:var(--font-size-ui);line-height:var(--line-height-ui);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+
+/* ---------- sketch chrome (not part of the design) ---------- */
+#variant-nav{position:fixed;top:0;left:0;right:0;height:36px;z-index:9998;display:flex;align-items:center;gap:6px;padding:0 12px;background:#050608;border-bottom:1px solid #222;font:12px/1 system-ui,sans-serif;overflow-x:auto}
+#variant-nav .sk-title{color:#8a8a8a;margin-right:6px;white-space:nowrap}
+#variant-nav .sk-sep{width:1px;height:18px;background:#2a2a2a;margin:0 6px;flex:none}
+#variant-nav .sk-label{color:#6f6f6f;white-space:nowrap}
+.variant-tab,.state-tab{background:transparent;border:1px solid #333;color:#bbb;padding:5px 10px;border-radius:4px;cursor:pointer;transition:all .15s ease;white-space:nowrap;font:12px/1 system-ui,sans-serif}
+.variant-tab:hover,.state-tab:hover{border-color:#777;color:#fff}
+.variant-tab.active{background:#f2f2f2;color:#000;border-color:#f2f2f2}
+.state-tab.active{border-color:#f2f2f2;color:#fff}
+#stage{position:absolute;top:36px;bottom:0;left:0;right:0;margin:0 auto;transition:max-width .2s ease;overflow:hidden}
+#stage.constrained{outline:1px dashed #444}
+#sketch-tools{position:fixed;bottom:30px;right:12px;z-index:9999;font:12px/1 system-ui,sans-serif;background:rgba(0,0,0,.82);color:#fff;padding:6px 8px;border-radius:8px;opacity:.35;transition:opacity .2s;display:flex;gap:4px;align-items:center}
+#sketch-tools:hover{opacity:1}
+#sketch-tools select,#sketch-tools button{background:#1b1b1b;border:1px solid #3a3a3a;color:#ddd;border-radius:4px;padding:3px 6px;cursor:pointer;font:12px system-ui,sans-serif}
+#sketch-tools button:hover{border-color:#888}
+#sketch-tools button.on{background:#fff;color:#000}
+#variant-note{position:fixed;left:12px;bottom:30px;z-index:9999;max-width:420px;font:12px/1.45 system-ui,sans-serif;background:rgba(0,0,0,.82);color:#ddd;padding:8px 10px;border-radius:8px;opacity:.5;transition:opacity .2s}
+#variant-note:hover{opacity:1}
+#variant-note b{color:#fff}
+
+/* ---------- workbench (from sketches 001–004, winner S2) ---------- */
+.wb{position:absolute;inset:0;display:grid;grid-template-rows:var(--titlebar-h) minmax(0,1fr) var(--statusbar-h);background:var(--surface-canvas);overflow:hidden}
+.wb-main{display:flex;min-height:0;position:relative}
+.titlebar{display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;background:var(--surface-sidebar);border-bottom:1px solid var(--border-default);font-size:var(--font-size-meta);color:var(--text-muted);user-select:none;position:relative;min-width:0}
+.titlebar .center{position:absolute;left:50%;transform:translateX(-50%);display:flex;justify-content:center}
+.titlebar .right{margin-left:auto;display:flex;gap:2px;align-items:center}
+.brand{display:flex;align-items:center;gap:6px;color:var(--text-primary);font-weight:600;font-size:var(--font-size-ui);white-space:nowrap}
+.brand svg.i{color:var(--accent)}
+.pill{display:flex;align-items:center;gap:6px;height:22px;padding:0 10px;border:1px solid var(--border-default);border-radius:var(--radius-control);background:var(--surface-canvas);color:var(--text-primary);font-family:var(--font-mono);font-size:var(--font-size-meta)}
+.pill .dim{font-family:var(--font-ui)}
+.sidebar{width:var(--sidebar-w);flex:none;background:var(--surface-sidebar);border-right:1px solid var(--border-default);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.sidebar.hidden{display:none}
+.view-header{height:var(--view-header-h);display:flex;align-items:center;padding:0 8px 0 20px;font-size:var(--font-size-label);letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted);flex:none}
+.row{height:var(--row-h);display:flex;align-items:center;gap:5px;padding:0 10px 0 12px;cursor:pointer;white-space:nowrap;color:var(--text-primary);border:1px solid transparent;user-select:none;min-width:0}
+.row:hover{background:var(--surface-hover)}
+.row.selected{background:var(--selection-background);border-color:var(--focus-ring)}
+.ft{font:700 8.5px/1 var(--font-mono);width:20px;text-align:center;flex:none;color:var(--text-muted)}
+.name{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.path-dim{color:var(--text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.icon-btn{width:22px;height:22px;display:inline-grid;place-items:center;border:0;background:none;border-radius:var(--radius-control);color:var(--text-muted);cursor:pointer;transition:background .15s,color .15s;flex:none;padding:0;position:relative}
+.icon-btn:hover{background:var(--surface-hover);color:var(--text-primary)}
+.icon-btn.on{background:var(--surface-active);color:var(--text-primary)}
+svg.i{width:16px;height:16px;display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.editor{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface-canvas);position:relative}
+.editor-title{height:var(--editor-title-h);display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--border-default);background:var(--surface-sidebar);flex:none;min-width:0;white-space:nowrap}
+.editor-title .fname{font-weight:600}
+.editor-title .meta{color:var(--text-muted);font-size:var(--font-size-meta);font-family:var(--font-mono)}
+.editor-title .actions{margin-left:auto;display:flex;gap:2px;align-items:center}
+.editor-title .sep{width:1px;height:16px;background:var(--border-default);margin:0 4px}
+.seg{display:inline-flex;border:1px solid var(--border-control);border-radius:var(--radius-control);overflow:hidden;height:22px}
+.seg button{border:0;background:none;color:var(--text-muted);padding:0 8px;font-size:var(--font-size-meta);cursor:pointer;transition:background .15s,color .15s}
+.seg button:hover{color:var(--text-primary);background:var(--surface-hover)}
+.seg button.on{background:var(--surface-active);color:var(--text-primary)}
+.breadcrumbs{height:var(--breadcrumb-h);display:flex;align-items:center;gap:4px;padding:0 12px;font-size:var(--font-size-meta);color:var(--text-muted);border-bottom:1px solid var(--border-default);flex:none;white-space:nowrap;overflow:hidden}
+.breadcrumbs .cur{color:var(--text-primary)}
+.statusbar{display:flex;align-items:stretch;background:var(--statusbar-bg);color:var(--statusbar-fg);font-size:var(--font-size-meta);border-top:1px solid var(--border-default);user-select:none;white-space:nowrap;overflow:hidden}
+.sb-item{height:100%;display:flex;align-items:center;gap:4px;padding:0 7px;border:0;background:none;color:inherit;cursor:default;font-size:var(--font-size-meta)}
+.sb-item.click{cursor:pointer}
+.sb-item.click:hover{background:var(--surface-hover);color:var(--text-primary)}
+.sb-item.measure{font-family:var(--font-mono)}
+.sb-spacer{flex:1}
+.btn{height:26px;padding:0 12px;border-radius:var(--radius-control);border:1px solid var(--border-control);background:var(--surface-raised);color:var(--text-primary);cursor:pointer;font-size:var(--font-size-meta);transition:background .15s;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--surface-active)}
+.btn.primary{background:var(--accent-emphasis);border-color:var(--accent-emphasis);color:var(--text-on-emphasis)}
+.btn.primary:hover{background:var(--accent-emphasis-hover)}
+.btn:disabled{opacity:.5;cursor:default}
+.kbd{font:11px var(--font-mono);border:1px solid var(--border-control);border-bottom-width:2px;border-radius:3px;padding:0 4px;color:var(--text-muted)}
+.menu{position:absolute;top:30px;right:0;z-index:40;min-width:220px;background:var(--surface-panel);border:1px solid var(--border-overlay);border-radius:var(--radius-overlay);box-shadow:var(--shadow-overlay);padding:4px;animation:fadeUp .14s ease;text-align:left}
+.menu .mi{display:flex;align-items:center;gap:8px;height:26px;padding:0 8px;border-radius:var(--radius-control);cursor:pointer;color:var(--text-primary);font-size:var(--font-size-ui)}
+.menu .mi:hover{background:var(--selection-background)}
+.menu .mi .chk{width:14px;color:var(--accent)}
+.menu .mi .hint{margin-left:auto;color:var(--text-muted);font-family:var(--font-mono);font-size:11px}
+.menu .mh{padding:4px 8px 2px;font-size:var(--font-size-label);text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted)}
+.toasts{position:absolute;right:12px;bottom:calc(var(--statusbar-h) + 10px);display:flex;flex-direction:column;gap:8px;z-index:50;pointer-events:none}
+.toast{min-width:260px;background:var(--surface-panel);border:1px solid var(--border-overlay);border-radius:var(--radius-overlay);box-shadow:var(--shadow-overlay);padding:8px 12px;animation:fadeUp .18s ease;font-size:var(--font-size-meta)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ---------- editor body: panes ---------- */
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+body[data-layout-real="split"] .panes{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.pane-doc{display:flex;flex-direction:column;min-width:0;min-height:0}
+.pane-doc+.pane-doc{border-left:1px solid var(--border-default)}
+.pane-head{height:22px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border-default);font-size:var(--font-size-label);text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);white-space:nowrap}
+.pane-head b{color:var(--text-primary);font-weight:600;font-family:var(--font-mono);text-transform:none;letter-spacing:0;font-size:var(--font-size-meta)}
+.pane-head .tag{margin-left:auto;font-weight:700}
+.pane-head .tag.del{color:var(--status-deleted)}.pane-head .tag.add{color:var(--status-added)}
+body[data-layout-real="single"] .pane-head{display:none}
+.scroller{flex:1;min-height:0;overflow:auto;container-type:inline-size;position:relative}
+
+/* ---------- rendered Markdown: VS Code preview feel, Loopnote tokens ---------- */
+/* measure in em, not ch: ch is the width of "0", ~1.3x a proportional font's average glyph, so 72ch reads as ~95 chars */
+.doc{--measure:35em;--breakout:7em;font-size:14px;line-height:22px;padding:20px 28px 96px 36px;color:var(--text-primary);position:relative}
+.doc h1,.doc h2,.doc h3{font-weight:600;line-height:1.25;margin:0}
+.doc h1{font-size:26px;padding:6px 0 8px;border-bottom:1px solid var(--border-default)}
+.doc h2{font-size:19px;padding:4px 0 6px;border-bottom:1px solid var(--border-default)}
+.doc h3{font-size:16px}
+.doc p{margin:0}
+.doc a{color:var(--accent);text-decoration:none}
+.doc a:hover{text-decoration:underline}
+.doc code{font-family:var(--font-mono);font-size:12.5px;background:var(--surface-raised);padding:1px 4px;border-radius:3px}
+.doc pre{margin:0;background:var(--surface-panel);border:1px solid var(--border-default);border-radius:var(--radius-control);padding:10px 14px;overflow-x:auto;font:var(--font-size-code)/var(--line-height-code) var(--font-mono)}
+.doc pre code{background:none;padding:0;font-size:inherit}
+.doc blockquote{margin:0;border-left:3px solid var(--border-control);padding:2px 0 2px 14px;color:var(--text-muted)}
+.doc ul,.doc ol{margin:0;padding-left:26px}
+.doc li+li{margin-top:2px}
+.doc ul.task{list-style:none;padding-left:4px}
+.doc ul.task input{margin:0 8px 0 0;vertical-align:-2px;accent-color:var(--accent-emphasis)}
+.tbl-wrap{overflow-x:auto}
+.doc table{border-collapse:collapse;font-size:13px;line-height:20px}
+.doc th,.doc td{border:1px solid var(--border-default);padding:5px 12px;text-align:left;vertical-align:top}
+.doc th{background:var(--surface-panel);font-weight:600}
+.doc table.fm{font-family:var(--font-mono);font-size:12px;color:var(--text-muted)}
+.doc table.fm td{padding:2px 10px}
+.sk{color:var(--syntax-keyword)}.ss{color:var(--syntax-string)}.sn{color:var(--syntax-number)}
+
+/* blocks: every top-level element is a commentable block anchored to source lines */
+.rb{position:relative;margin:0 0 14px}
+.rb.h{margin-top:22px}
+.rb.h:first-child,.rb.fm+.rb.h{margin-top:4px}
+.rb::before{content:'';position:absolute;left:-12px;top:0;bottom:0;width:2px;border-radius:1px;background:transparent;transition:background .15s}
+.rb:hover::before{background:var(--border-control)}
+.rb.changed::before{background:var(--status-modified)}
+.rb.added::before{background:var(--status-added)}
+.rb.removed::before{background:var(--status-deleted)}
+.rb.commented::before{background:var(--accent)}
+.rb .add{position:absolute;left:-32px;top:1px;width:18px;height:18px;border-radius:3px;border:0;background:var(--accent-emphasis);color:#fff;font:700 13px/18px var(--font-ui);text-align:center;cursor:pointer;opacity:0;transition:opacity .12s;padding:0}
+.rb:hover .add,.rb .add:focus-visible{opacity:1}
+.rb.h .add{top:6px}
+
+/* comment threads (004 winner shape), always at the prose measure */
+.thread{margin:-6px 0 16px;border:1px solid var(--border-default);border-top:2px solid var(--accent);border-radius:0 0 var(--radius-overlay) var(--radius-overlay);background:var(--surface-panel);font-size:var(--font-size-ui);line-height:var(--line-height-ui)}
+.th-head{display:flex;align-items:center;gap:6px;padding:2px 6px 2px 10px;font-size:var(--font-size-meta);color:var(--text-muted);white-space:nowrap;min-width:0}
+.th-head .title{color:var(--text-primary);font-weight:600}
+.th-head .lines{font-family:var(--font-mono)}
+.th-state{font-size:10px;text-transform:uppercase;letter-spacing:.04em;border:1px solid currentColor;border-radius:9px;padding:0 6px;line-height:15px;color:var(--accent);margin-left:auto}
+.th-body{padding:4px 12px 10px;border-top:1px solid var(--border-default)}
+.th-body .meta{font-size:var(--font-size-meta);color:var(--text-muted)}
+.th-body .meta b{color:var(--text-primary);font-weight:600}
+.th-body textarea{width:100%;min-height:64px;resize:vertical;background:var(--surface-canvas);border:1px solid var(--border-control);border-radius:var(--radius-control);padding:6px 8px;line-height:1.5;outline:none;margin-top:6px}
+.th-body textarea:focus{border-color:var(--focus-ring)}
+.th-actions{display:flex;gap:6px;justify-content:flex-end;align-items:center;margin-top:6px}
+.th-actions .hint{margin-right:auto;color:var(--text-muted);font-size:var(--font-size-meta)}
+
+/* source view: Monaco-shaped, no wrap */
+.src{font:var(--font-size-code)/var(--line-height-code) var(--font-mono);padding:6px 0 60px;min-width:max-content}
+.sl{display:grid;grid-template-columns:52px auto;white-space:pre}
+.sl .n{color:var(--text-line-number);text-align:right;padding-right:16px;user-select:none}
+.sl.hl{background:var(--selection-background)}
+
+/* ruler: shows the measured column */
+body.ruler .doc::after{content:'';position:absolute;top:0;bottom:0;pointer-events:none;border-inline:1px dashed rgb(121 184 255/35%);left:var(--rl,0);width:var(--rw,0)}
+.measure-tag{position:absolute;top:6px;z-index:2;font:11px var(--font-mono);color:var(--accent);background:var(--surface-canvas);padding:0 4px;border:1px solid rgb(121 184 255/35%);border-radius:3px;display:none;pointer-events:none}
+body.ruler .measure-tag{display:block}
+
+/* all variants: prose column from 005 A (~75 chars, left-aligned) */
+.doc{max-width:calc(var(--measure) + 64px)}
+.width-ctl,.sb-item.width{display:none}
+
+/* ===== Variant B: outline in the free right margin ===== */
+.with-outline{display:grid;grid-template-columns:minmax(0,554px) minmax(180px,240px);column-gap:16px;align-items:start}
+.outline{position:sticky;top:0;align-self:start;padding:20px 12px 24px 0;font-size:var(--font-size-meta);line-height:20px;max-height:100%}
+.outline .ol-label{font-size:var(--font-size-label);text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted);padding:0 0 6px 10px}
+.ol-item{display:flex;align-items:center;gap:6px;min-height:22px;padding-right:4px;border-left:1px solid var(--border-default);color:var(--text-muted);cursor:pointer;transition:color .15s,border-color .15s,background .15s;white-space:nowrap;overflow:hidden}
+.ol-item:hover{color:var(--text-primary);background:var(--surface-hover)}
+.ol-item.active{color:var(--text-primary);border-left:2px solid var(--accent);margin-left:-1px}
+.ol-item .t{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ol-item .cbadge{margin-left:auto;display:inline-flex;align-items:center;gap:2px;color:var(--accent);font-size:11px;flex:none}
+.ol-item .cbadge svg.i{width:12px;height:12px}
+.ol-item .chg{width:6px;height:6px;border-radius:3px;flex:none;margin-left:auto}
+.ol-item .cbadge+.chg{margin-left:4px}
+.ol-item .chg.changed{background:var(--status-modified)}
+.ol-item .chg.removed{background:var(--status-deleted)}
+@container (max-width: 820px){.with-outline{display:block}.outline{display:none}}
+.crumb-sec{display:none;align-items:center;gap:4px;padding:0 4px;border-radius:3px;cursor:pointer;position:relative;color:var(--text-primary)}
+.crumb-sec:hover{background:var(--surface-hover)}
+body[data-v="b"] .crumb-sec{display:inline-flex}
+.crumb-sec .menu{top:20px;left:0;right:auto;max-height:360px;overflow:auto}
+.crumb-sec .menu .mi{padding-left:calc(8px + var(--lvl) * 12px)}
+
+/* ===== Variant C: source and rendered side by side, linked by block ===== */
+body[data-v="c"][data-layout="single"] .seg{display:none}
+body[data-v="c"][data-layout="single"] .pane-head{display:flex}
+.sl{position:relative;transition:background .12s}
+.sl.link{background:rgb(121 184 255/10%)}
+.sl.link .n{color:var(--accent)}
+.sl.link::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--accent)}
+.rb.link::before{background:var(--accent)}
+.src .sl{cursor:pointer}
+.banner{display:flex;gap:8px;align-items:center;padding:6px 12px;font-size:var(--font-size-meta);border-bottom:1px solid var(--border-default);background:var(--surface-sidebar);color:var(--text-muted)}
+</style>
+</head>
+<body data-v="a" data-layout="single" data-layout-real="single" data-view="rendered" data-width="comfortable">
+
+<div id="variant-nav">
+  <span class="sk-title">Sketch 006 · Rendered layout</span>
+  <button class="variant-tab active" data-variant="a">A: Rendered only</button>
+  <button class="variant-tab" data-variant="b">★ B: Rendered + outline</button>
+  <button class="variant-tab" data-variant="c">C: Source | Rendered</button>
+  <span class="sk-sep"></span>
+  <span class="sk-label">Layout</span>
+  <button class="state-tab active" data-layout="single">Single pane (standalone)</button>
+  <button class="state-tab" data-layout="split">Side-by-side Base | Head</button>
+</div>
+
+<div id="stage">
+  <div class="wb">
+    <div class="titlebar">
+      <span class="brand"><svg class="i" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>Loopnote</span>
+      <div class="center"><span class="pill" id="identity"></span></div>
+      <div class="right">
+        <button class="icon-btn on" id="tgl-sidebar" title="Toggle side bar (⌘B)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      </div>
+    </div>
+    <div class="wb-main">
+      <aside class="sidebar" id="sidebar">
+        <div class="view-header">Files</div>
+        <div id="file-list"></div>
+      </aside>
+      <section class="editor">
+        <div class="editor-title">
+          <svg class="i" viewBox="0 0 24 24" style="color:var(--text-muted)"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v5h6"/></svg>
+          <span class="fname" id="fname"></span>
+          <span class="meta" id="fmeta"></span>
+          <div class="actions">
+            <div class="seg" role="group" aria-label="View">
+              <button data-view="source" title="Source">Source</button>
+              <button data-view="rendered" class="on" title="Rendered">Rendered</button>
+            </div>
+            <span class="width-ctl">
+              <span class="sep"></span>
+              <button class="icon-btn" id="width-btn" title="Reading width (⌥Z cycles)"><svg class="i" viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>
+            </span>
+          </div>
+        </div>
+        <div class="breadcrumbs" id="crumbs"></div>
+        <div class="panes" id="panes"></div>
+        <div class="toasts" id="toasts"></div>
+      </section>
+    </div>
+    <footer class="statusbar">
+      <span class="sb-item"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6"/></svg>main</span>
+      <span class="sb-item" id="sb-comments"></span>
+      <span class="sb-spacer"></span>
+      <button class="sb-item click width" id="sb-width"></button>
+      <span class="sb-item measure" id="sb-measure" title="Average characters per line in the first paragraph"></span>
+      <span class="sb-item" id="sb-view"></span>
+      <span class="sb-item">Markdown</span>
+    </footer>
+  </div>
+</div>
+
+<div id="variant-note"></div>
+
+<div id="sketch-tools">
+  <select id="theme-sel" title="Theme"><option value="default">Loopnote</option><option value="dark-modern">VS Code Dark Modern (ref)</option></select>
+  <button data-vp="1280">1280</button><button data-vp="1600">1600</button><button data-vp="1920">1920</button><button data-vp="0" class="on">Full</button>
+  <button id="ruler-btn" title="Outline the prose column and show its measure">Ruler</button>
+</div>
+
+<script>
+/* ===== Fake data: agent-written Markdown, rendered by a tiny block parser so line anchors are real ===== */
+const DOCS = {
+  'PLAN.md': {
+    dir: ['.planning','todos','pending'],
+    src: `---
+phase: 26
+plan: 01
+type: execute
+wave: 1
+---
+
+# Plan 26-01: Default Markdown to Rendered for artifact reviews
+
+## Objective
+
+Open Markdown files in the rendered preview when the developer is reviewing them as documents, and keep Source as the default when the review is about line-level changes. Today every launch and every file starts in Source because \`activeFileMode\` falls back to \`'source'\` whenever \`fileModeByFileId\` has no entry, which means a reviewer who opens five agent-written plans has to click Rendered five times before reading a single sentence.
+
+## Context
+
+- Decision note: \`.planning/notes/markdown-rendered-default.md\`
+- Current view state: \`src/web/App.vue\` (\`fileModeByFileId\`, \`activeFileMode\`, \`setFileMode\`)
+- Rendered surface: \`src/web/components/RenderedMarkdownView.vue\`
+
+> The per-file toggle stays. A choice the reviewer makes for a file always wins over the computed default for the rest of the session, including after Refresh recaptures the snapshot.
+
+## Default matrix
+
+| Review source | Markdown status | Default view | Why |
+|---|---|---|---|
+| Standalone file or glob (CLI paths) | any | Rendered | The file is read as a document; there is no diff to inspect |
+| Agent stdin \`files\` request | any | Rendered | Same as standalone: the agent hands over artifacts to read |
+| Uncommitted changes | added | Rendered | Nothing on the base side; the whole file is new prose |
+| Uncommitted changes | modified | Source | The reviewer is checking which lines the agent changed |
+| Branch or worktree range | any | Source | Code review: line-level changes matter more than layout |
+
+## Tasks
+
+1. Add \`defaultFileMode(session, file)\` in \`src/web/model/file-mode.ts\` that returns \`'rendered'\` or \`'source'\` from the session's source kind and the file's change status, and returns \`'source'\` for every non-Markdown file regardless of context.
+2. Replace the \`'source'\` fallback in \`activeFileMode\` with \`defaultFileMode(...)\`, keeping explicit entries in \`fileModeByFileId\` as the override.
+3. Cover the matrix above with unit tests in \`tests/unit/file-mode.test.ts\`, one case per row plus a non-Markdown case.
+
+## Verification
+
+- [x] Decision captured in the planning note
+- [ ] \`npm run test -- file-mode\` passes with all six cases
+- [ ] Opening \`loopnote PLAN.md docs/*.md\` shows every Markdown file rendered on first select
+- [ ] A branch range with a modified \`README.md\` still opens in Source
+
+\`\`\`ts
+export function defaultFileMode(session: SessionSummary, file: ReviewFile): FileMode {
+  if (!isMarkdownPath(file.path)) return 'source';
+  if (session.sourceKind === 'standalone' || session.sourceKind === 'agent-files') return 'rendered';
+  if (session.sourceKind === 'uncommitted' && file.status === 'added') return 'rendered';
+  return 'source';
+}
+\`\`\`
+
+## Out of scope
+
+Persisting the reviewer's last choice per repository in \`.loopnote/\`, a \`view\` field on the agent stdin request, and any change to export formats; the [decision note](.planning/notes/markdown-rendered-default.md) records why each was rejected.`,
+    base: [
+      ['Open Markdown files in the rendered preview when the developer is reviewing them as documents, and keep Source as the default when the review is about line-level changes. Today every launch', 'Open Markdown files in the rendered preview when the developer is reviewing them as documents. Today every launch'],
+      ['3. Cover the matrix above with unit tests in `tests/unit/file-mode.test.ts`, one case per row plus a non-Markdown case.\n', ''],
+    ],
+    threads: [
+      { match: 'Open Markdown files', who: 'alessandro', when: '2 min ago', body: 'Say what happens on Refresh: does a recaptured file keep the reviewer\u2019s Rendered/Source choice, or fall back to the default?' },
+      { match: '| Review source', who: 'alessandro', when: 'just now', body: 'Agent stdin `uncommitted` requests: same rows as CLI uncommitted? Make that explicit in the table.' },
+    ],
+  },
+  'review-export.md': {
+    dir: ['docs'],
+    src: `# Review export format
+
+Loopnote writes two files when a review is finished: a Markdown summary meant for people and a canonical JSON document meant for coding agents. Both are generated from the same draft, so a comment that appears in one always appears in the other with the same anchor, state and body.
+
+## Canonical JSON fields
+
+| Field | Type | Required | Description | Since |
+|---|---|---|---|---|
+| \`version\` | \`"loopnote.review/v6"\` | yes | Export schema version; agents must reject versions they do not know | v2.0 |
+| \`source.kind\` | \`"range" \\| "uncommitted" \\| "files"\` | yes | How the reviewed material was selected | v2.0 |
+| \`comments[].anchor.line\` | integer | yes | First source line of the commented block, 1-based | v1.0 |
+| \`comments[].anchor.endLine\` | integer | no | Last source line when the comment targets a rendered block that spans several lines | v2.0 |
+| \`comments[].anchor.blobOid\` | string | yes | Git object id of the file content the comment was written against, used for drift detection | v1.3 |
+
+## Example
+
+\`\`\`json
+{ "version": "loopnote.review/v6", "source": { "kind": "files", "paths": [".planning/todos/pending/PLAN.md"] }, "comments": [{ "id": "c_01", "anchor": { "path": ".planning/todos/pending/PLAN.md", "line": 14, "endLine": 14, "blobOid": "9f2c1e4" }, "body": "Say what happens on Refresh." }] }
+\`\`\`
+
+## Drift
+
+When the file on disk no longer matches \`blobOid\`, the agent should re-read the file before applying a comment rather than trusting the recorded line numbers, because an anchor written against an older blob can point at a different block after even a one-line edit above it.`,
+    base: [
+      ['| `comments[].anchor.endLine` | integer | no | Last source line when the comment targets a rendered block that spans several lines | v2.0 |\n', ''],
+    ],
+    threads: [],
+  },
+};
+
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function inline(s) {
+  const parts = s.split(/(`[^`]+`)/g);
+  return parts.map((p) => {
+    if (/^`[^`]+`$/.test(p)) return '<code>' + esc(p.slice(1, -1)) + '</code>';
+    return esc(p).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="#" title="$2">$1</a>');
+  }).join('');
+}
+function hl(code) {
+  return esc(code)
+    .replace(/("[^"\n]*"|'[^'\n]*')/g, '<span class=ss>$1</span>')
+    .replace(/\b(export|function|if|return|const|import|from)\b/g, '<span class=sk>$1</span>')
+    .replace(/\b(\d+)\b(?![^<]*<\/span>)/g, '<span class=sn>$1</span>');
+}
+function cells(row) { return row.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')); }
+const LIST = /^(\s*)([-*]|\d+\.)\s+/;
+const special = (l) => /^(#{1,6}\s|```|>|\|)/.test(l) || LIST.test(l);
+
+function parse(src) {
+  const L = src.split('\n'); const out = []; let i = 0;
+  const push = (kind, s, e, html, wide = false) => out.push({ kind, start: s + 1, end: e + 1, html, wide, raw: L.slice(s, e + 1).join('\n') });
+  if (L[0] === '---') {
+    let j = 1; while (j < L.length && L[j] !== '---') j++;
+    const rows = L.slice(1, j).map((l) => { const k = l.indexOf(':'); return `<tr><td>${esc(l.slice(0, k))}</td><td>${esc(l.slice(k + 1).trim())}</td></tr>`; }).join('');
+    push('fm', 0, j, `<table class="fm">${rows}</table>`); i = j + 1;
+  }
+  while (i < L.length) {
+    const l = L[i];
+    if (!l.trim()) { i++; continue; }
+    if (l.startsWith('```')) {
+      let j = i + 1; while (j < L.length && !L[j].startsWith('```')) j++;
+      push('code', i, j, `<pre><code>${hl(L.slice(i + 1, j).join('\n'))}</code></pre>`, true); i = j + 1; continue;
+    }
+    const h = l.match(/^(#{1,6})\s+(.*)/);
+    if (h) { push('h', i, i, `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+    if (l.startsWith('>')) {
+      let j = i; while (j + 1 < L.length && L[j + 1].startsWith('>')) j++;
+      push('quote', i, j, `<blockquote><p>${inline(L.slice(i, j + 1).map((x) => x.replace(/^>\s?/, '')).join(' '))}</p></blockquote>`); i = j + 1; continue;
+    }
+    if (l.startsWith('|')) {
+      let j = i; while (j + 1 < L.length && L[j + 1].startsWith('|')) j++;
+      const rows = L.slice(i, j + 1); const head = cells(rows[0]);
+      const body = rows.slice(2).map((r) => '<tr>' + cells(r).map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('');
+      push('table', i, j, `<div class="tbl-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`, true); i = j + 1; continue;
+    }
+    if (LIST.test(l)) {
+      let j = i; while (j + 1 < L.length && (LIST.test(L[j + 1]) || /^\s{2,}\S/.test(L[j + 1]))) j++;
+      const ordered = /\d/.test(l.match(LIST)[2]);
+      const items = L.slice(i, j + 1).map((x) => x.replace(LIST, ''));
+      const task = items.every((x) => /^\[( |x)\]\s/.test(x));
+      const lis = items.map((x) => {
+        if (!task) return `<li>${inline(x)}</li>`;
+        const done = x[1] === 'x';
+        return `<li><input type="checkbox" disabled ${done ? 'checked' : ''}>${inline(x.slice(4))}</li>`;
+      }).join('');
+      push('list', i, j, ordered ? `<ol>${lis}</ol>` : `<ul class="${task ? 'task' : ''}">${lis}</ul>`); i = j + 1; continue;
+    }
+    let j = i; while (j + 1 < L.length && L[j + 1].trim() && !special(L[j + 1])) j++;
+    push('p', i, j, `<p>${inline(L.slice(i, j + 1).join(' '))}</p>`); i = j + 1;
+  }
+  return out;
+}
+
+/* ===== State ===== */
+const S = { file: 'PLAN.md', composer: null, threads: {} };
+for (const [name, d] of Object.entries(DOCS)) {
+  const blocks = parse(d.src);
+  S.threads[name] = d.threads.map((t) => {
+    const b = blocks.find((x) => x.raw.startsWith(t.match));
+    return { ...t, start: b.start, end: b.end, state: 'open' };
+  });
+}
+const baseSrc = (d) => d.base.reduce((s, [a, b]) => s.replace(a, b), d.src);
+const KIND_WORD = { p: 'Paragraph', h: 'Heading', list: 'List', table: 'Table', code: 'Code block', quote: 'Quote', fm: 'Front matter' };
+
+/* ===== Render ===== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const lineLabel = (s, e) => (s === e ? `L${s}` : `L${s}\u2013${e}`);
+
+function threadHTML(t, b) {
+  return `<div class="thread"><div class="th-head"><span class="title">${KIND_WORD[b.kind]}</span><span class="lines">${lineLabel(t.start, t.end)}</span><span class="th-state">Open</span></div>
+  <div class="th-body"><div class="meta"><b>${t.who}</b> · ${t.when}</div><div>${inline(t.body)}</div></div></div>`;
+}
+function composerHTML(b) {
+  return `<div class="thread composer"><div class="th-head"><span class="title">New comment</span><span class="lines">${KIND_WORD[b.kind]} · ${lineLabel(b.start, b.end)}</span></div>
+  <div class="th-body"><textarea placeholder="Leave a comment on this block…" aria-label="Comment"></textarea>
+  <div class="th-actions"><span class="hint"><span class="kbd">⌘↵</span> add · <span class="kbd">Esc</span> cancel</span><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="add" disabled>Add comment</button></div></div></div>`;
+}
+
+function docHTML(src, side, other) {
+  const blocks = parse(src);
+  const otherRaw = other ? new Set(parse(other).map((b) => b.raw)) : null;
+  const threads = side === 'head' ? S.threads[S.file] : [];
+  return `<span class="measure-tag"></span><div class="doc">` + blocks.map((b) => {
+    let mark = '';
+    if (otherRaw && !otherRaw.has(b.raw)) mark = side === 'head' ? 'changed' : 'removed';
+    const ts = threads.filter((t) => t.start === b.start);
+    if (ts.length) mark += ' commented';
+    const comp = S.composer && S.composer.side === side && S.composer.start === b.start;
+    return `<div class="rb ${b.kind} ${b.wide ? 'wide' : ''} ${mark}" data-start="${b.start}" data-end="${b.end}" data-side="${side}"><button class="add" title="Comment on ${lineLabel(b.start, b.end)}" aria-label="Comment on ${KIND_WORD[b.kind]} ${lineLabel(b.start, b.end)}">+</button>${b.html}</div>`
+      + ts.map((t) => threadHTML(t, b)).join('') + (comp ? composerHTML(b) : '');
+  }).join('') + `</div>`;
+}
+function srcHTML(src) {
+  const commented = new Set(); S.threads[S.file].forEach((t) => { for (let n = t.start; n <= t.end; n++) commented.add(n); });
+  return `<div class="src">` + src.split('\n').map((l, k) => `<div class="sl ${commented.has(k + 1) ? 'hl' : ''}" data-n="${k + 1}"><span class="n">${k + 1}</span><span>${esc(l) || ' '}</span></div>`).join('') + `</div>`;
+}
+
+function render() {
+  const d = DOCS[S.file]; const split = document.body.dataset.layout === 'split';
+  const view = document.body.dataset.view; const head = d.src; const base = baseSrc(d);
+  const pane = (side, src, other, label, ref) => `<div class="pane-doc"><div class="pane-head">${label} <b>${ref}</b><span class="tag ${side === 'base' ? 'del' : 'add'}">${side === 'base' ? '\u2212' : '+'}</span></div>
+    <div class="scroller" data-side="${side}">${view === 'source' ? srcHTML(src) : docHTML(src, side, other)}</div></div>`;
+  const v = document.body.dataset.v;
+  if (v === 'c' && !split) {
+    $('#panes').innerHTML = `<div class="pane-doc"><div class="pane-head">Source <b>${S.file}</b></div><div class="scroller" data-side="src">${srcHTML(head)}</div></div>`
+      + `<div class="pane-doc"><div class="pane-head">Rendered</div><div class="scroller" data-side="head">${docHTML(head, 'head', null)}</div></div>`;
+    document.body.dataset.layoutReal = 'split';
+  } else {
+    const wrap = (html, side, src, other) => (v === 'b' && view === 'rendered') ? `<div class="with-outline">${html}${outlineHTML(src, side, other)}</div>` : html;
+    const p = (side, src, other, label, ref) => pane(side, src, other, label, ref).replace(/(<div class="scroller" data-side="\w+">)([\s\S]*)(<\/div><\/div>)$/, (m, a, b, c) => a + wrap(b, side, src, other) + c);
+    $('#panes').innerHTML = (v === 'c' ? `<div class="banner" style="grid-column:1/-1">Source | Rendered applies to single-file review. In Base | Head, use the Source toggle: the diff is already the source view.</div>` : '')
+      + (split ? p('base', base, head, 'Base', 'main') + p('head', head, base, 'Head', 'working tree') : p('head', head, null, '', ''));
+    document.body.dataset.layoutReal = split ? 'split' : 'single';
+  }
+  $('#fname').textContent = S.file;
+  $('#fmeta').textContent = `${head.split('\n').length} lines` + (split ? ' · modified' : ' · standalone');
+  $('#crumbs').innerHTML = [...d.dir, S.file].map((c, k, a) => `<span class="${k === a.length - 1 ? 'cur' : ''}">${c}</span>`).join('<span>›</span>') + `<span class="crumb-sec" id="crumb-sec"><span>›</span><span id="crumb-sec-t"></span><svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px"><path d="m6 9 6 6 6-6"/></svg></span>`;
+  $('#identity').innerHTML = split ? 'main <span class="dim">→</span> working tree' : '<span class="dim">Standalone ·</span> 2 files';
+  $('#sb-comments').textContent = `${Object.values(S.threads).flat().length} comments`;
+  $('#sb-view').textContent = view === 'source' ? 'Source' : 'Rendered';
+  $('#file-list').innerHTML = Object.keys(DOCS).map((n) => `<div class="row ${n === S.file ? 'selected' : ''}" data-file="${n}"><span class="ft">MD</span><span class="name">${n}</span><span class="path-dim">${DOCS[n].dir.join('/')}</span></div>`).join('');
+  $$('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+  const ta = $('.composer textarea'); if (ta) ta.focus();
+  if (document.body.dataset.v === 'c' && !split) bindLinked(); else bindScrollSync();
+  if (document.body.dataset.v === 'b') bindOutline();
+  requestAnimationFrame(measure);
+}
+
+/* ===== Variant B: outline + breadcrumb section ===== */
+const ICON_C = '<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+function sections(src, side, other) {
+  const blocks = parse(src); const otherRaw = other ? new Set(parse(other).map((b) => b.raw)) : null;
+  const threads = side === 'head' ? S.threads[S.file] : [];
+  const out = [];
+  blocks.forEach((b) => {
+    if (b.kind === 'h') out.push({ start: b.start, lvl: +b.html[2], text: b.raw.replace(/^#+\s+/, ''), comments: 0, change: '' });
+    const cur = out[out.length - 1]; if (!cur) return;
+    cur.comments += threads.filter((t) => t.start === b.start).length;
+    if (otherRaw && !otherRaw.has(b.raw)) cur.change = side === 'head' ? 'changed' : 'removed';
+  });
+  return out;
+}
+function outlineHTML(src, side, other) {
+  return `<nav class="outline" aria-label="Outline"><div class="ol-label">Outline</div>` + sections(src, side, other).map((h) =>
+    `<div class="ol-item" data-goto="${h.start}" style="padding-left:${10 + (h.lvl - 1) * 12}px"><span class="t">${inline(h.text)}</span>${h.comments ? `<span class="cbadge">${ICON_C}${h.comments}</span>` : ''}${h.change ? `<span class="chg ${h.change}" title="${h.change}"></span>` : ''}</div>`).join('') + `</nav>`;
+}
+function headScroller() { return $('.scroller[data-side="head"]'); }
+function gotoLine(sc, line) {
+  const el = $(`.rb[data-start="${line}"]`, sc); if (!el) return;
+  sc.scrollTo({ top: el.offsetTop - 8, behavior: 'smooth' });
+}
+function bindOutline() {
+  $$('.scroller').forEach((sc) => {
+    const update = () => {
+      const hs = $$('.rb.h', sc); let cur = hs[0];
+      for (const h of hs) if (h.offsetTop - sc.scrollTop <= 24) cur = h;
+      if (!cur) return;
+      $$('.ol-item', sc).forEach((o) => o.classList.toggle('active', o.dataset.goto === cur.dataset.start));
+      if (sc.dataset.side === 'head') $('#crumb-sec-t').textContent = cur.textContent.replace(/^\+/, '').trim();
+    };
+    sc.addEventListener('scroll', update, { passive: true }); update();
+  });
+}
+
+/* ===== Variant C: block-linked source and rendered panes ===== */
+function bindLinked() {
+  const src = $('.scroller[data-side="src"]'); const ren = headScroller(); let lock = '';
+  const lineEl = (n) => $(`.sl[data-n="${n}"]`, src);
+  const highlight = (s, e) => {
+    $$('.sl.link', src).forEach((x) => x.classList.remove('link')); $$('.rb.link', ren).forEach((x) => x.classList.remove('link'));
+    if (s == null) return; for (let n = s; n <= e; n++) lineEl(n)?.classList.add('link');
+    $(`.rb[data-start="${s}"]`, ren)?.classList.add('link');
+  };
+  $$('.rb', ren).forEach((rb) => {
+    rb.addEventListener('mouseenter', () => highlight(+rb.dataset.start, +rb.dataset.end));
+    rb.addEventListener('mouseleave', () => highlight(null));
+  });
+  const blocks = () => $$('.rb', ren).map((rb) => ({ el: rb, s: +rb.dataset.start, e: +rb.dataset.end }));
+  ren.addEventListener('scroll', () => {
+    if (lock === 'src') return; lock = 'ren';
+    const top = blocks().find((b) => b.el.offsetTop + b.el.offsetHeight - ren.scrollTop > 8);
+    if (top) src.scrollTop = lineEl(top.s).offsetTop - 6 - (ren.scrollTop - (top.el.offsetTop - 8)) * 0;
+    requestAnimationFrame(() => { lock = ''; });
+  }, { passive: true });
+  src.addEventListener('scroll', () => {
+    if (lock === 'ren') return; lock = 'src';
+    const n = Math.max(1, Math.round(src.scrollTop / 20) + 1);
+    const b = blocks().find((x) => x.e >= n);
+    if (b) ren.scrollTop = b.el.offsetTop - 8;
+    requestAnimationFrame(() => { lock = ''; });
+  }, { passive: true });
+  src.addEventListener('click', (e) => {
+    const sl = e.target.closest('.sl'); if (!sl) return; const n = +sl.dataset.n;
+    const b = blocks().find((x) => x.s <= n && n <= x.e) || blocks().find((x) => x.s > n);
+    if (b) { lock = 'src'; ren.scrollTo({ top: b.el.offsetTop - 8, behavior: 'smooth' }); highlight(b.s, b.e); setTimeout(() => { lock = ''; }, 500); }
+  });
+}
+
+/* ===== Measure: chars per line of the first prose paragraph ===== */
+const ctx = document.createElement('canvas').getContext('2d');
+function measure() {
+  const W = { narrow: '~60 chars', comfortable: '~75 chars', wide: '~95 chars', full: 'full width' };
+  $('#sb-width').textContent = `Width: ${W[document.body.dataset.width]}`;
+  if (document.body.dataset.view !== 'rendered') { $('#sb-measure').textContent = ''; return; }
+  $$('.scroller').forEach((sc) => {
+    const doc = $('.doc', sc); if (!doc) return; const p = $('.rb.p p', doc); if (!p) return;
+    const cs = getComputedStyle(p); ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+    const text = p.textContent; const avg = ctx.measureText(text).width / text.length;
+    const cpl = Math.round(p.clientWidth / avg);
+    const r = p.getBoundingClientRect(); const dr = doc.getBoundingClientRect();
+    doc.style.setProperty('--rl', `${r.left - dr.left}px`); doc.style.setProperty('--rw', `${r.width}px`);
+    const tag = $('.measure-tag', sc); tag.textContent = `${cpl} chars/line · ${Math.round(r.width)}px`;
+    tag.style.left = `${r.left - sc.getBoundingClientRect().left + 4}px`;
+    if (sc.dataset.side === 'head') $('#sb-measure').textContent = `\u2248 ${cpl} chars/line`;
+  });
+}
+new ResizeObserver(() => measure()).observe(document.getElementById('stage'));
+
+/* ===== Scroll sync for side-by-side (by proportion; real build syncs by block) ===== */
+function bindScrollSync() {
+  const sc = $$('.scroller'); if (sc.length < 2) return; let lock = false;
+  sc.forEach((a, k) => a.addEventListener('scroll', () => {
+    if (lock) return; lock = true; const b = sc[1 - k];
+    b.scrollTop = a.scrollTop / Math.max(1, a.scrollHeight - a.clientHeight) * (b.scrollHeight - b.clientHeight);
+    requestAnimationFrame(() => { lock = false; });
+  }));
+}
+
+/* ===== Interactions ===== */
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; $('#toasts').append(t); setTimeout(() => t.remove(), 2200); }
+document.addEventListener('click', (e) => {
+  const add = e.target.closest('.rb .add');
+  if (add) { const rb = add.parentElement; S.composer = { side: rb.dataset.side, start: +rb.dataset.start, end: +rb.dataset.end }; render(); return; }
+  const act = e.target.closest('[data-act]');
+  if (act && act.dataset.act === 'cancel') { S.composer = null; render(); return; }
+  if (act && act.dataset.act === 'add') { submitComposer(); return; }
+  const ol = e.target.closest('.ol-item[data-goto]');
+  if (ol) { gotoLine(ol.closest('.scroller'), +ol.dataset.goto); return; }
+  const mi = e.target.closest('.crumb-sec .mi[data-goto]');
+  if (mi) { gotoLine(headScroller(), +mi.dataset.goto); $('.crumb-sec .menu')?.remove(); return; }
+  if (e.target.closest('#crumb-sec')) {
+    const host = $('#crumb-sec'); if ($('.menu', host)) { $('.menu', host).remove(); return; }
+    const m = document.createElement('div'); m.className = 'menu';
+    m.innerHTML = sections(DOCS[S.file].src, 'head', null).map((h) => `<div class="mi" data-goto="${h.start}" style="--lvl:${h.lvl - 1}">${inline(h.text)}<span class="hint">L${h.start}</span></div>`).join('');
+    host.append(m); return;
+  }
+  $('.crumb-sec .menu')?.remove();
+  const row = e.target.closest('.row[data-file]');
+  if (row) { S.file = row.dataset.file; S.composer = null; render(); return; }
+  const vb = e.target.closest('.seg button');
+  if (vb) { document.body.dataset.view = vb.dataset.view; render(); return; }
+  if (!e.target.closest('.width-ctl')) closeMenu();
+});
+document.addEventListener('input', (e) => { if (e.target.matches('.composer textarea')) $('[data-act="add"]').disabled = !e.target.value.trim(); });
+function submitComposer() {
+  const ta = $('.composer textarea'); if (!ta || !ta.value.trim()) return;
+  const blocks = parse(DOCS[S.file].src); const b = blocks.find((x) => x.start === S.composer.start) || blocks[0];
+  S.threads[S.file].push({ match: '', who: 'alessandro', when: 'just now', body: ta.value.trim(), start: b.start, end: b.end, state: 'open' });
+  S.composer = null; render(); toast('Comment saved locally');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.composer) { S.composer = null; render(); }
+  if (e.key === 'Enter' && e.metaKey && S.composer) submitComposer();
+  if (e.altKey && e.code === 'KeyZ' && document.body.dataset.v === 'c') { e.preventDefault(); cycleWidth(); }
+  if (e.metaKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleSidebar(); }
+});
+
+function toggleSidebar() { $('#sidebar').classList.toggle('hidden'); $('#tgl-sidebar').classList.toggle('on'); measure(); }
+$('#tgl-sidebar').onclick = toggleSidebar;
+
+/* Variant C: width presets */
+const WIDTHS = [['narrow', 'Narrow', '~60'], ['comfortable', 'Comfortable', '~75'], ['wide', 'Wide', '~95'], ['full', 'Full width', '']];
+function setWidth(w) { document.body.dataset.width = w; measure(); toast(`Reading width: ${WIDTHS.find((x) => x[0] === w)[1]}`); }
+function cycleWidth() { const k = WIDTHS.findIndex((x) => x[0] === document.body.dataset.width); setWidth(WIDTHS[(k + 1) % WIDTHS.length][0]); }
+function closeMenu() { const m = $('.menu'); if (m) m.remove(); $('#width-btn').classList.remove('on'); }
+$('#width-btn').onclick = (e) => {
+  e.stopPropagation(); if ($('.menu')) { closeMenu(); return; }
+  const m = document.createElement('div'); m.className = 'menu';
+  m.innerHTML = '<div class="mh">Reading width</div>' + WIDTHS.map(([k, label, hint]) => `<div class="mi" data-w="${k}"><span class="chk">${document.body.dataset.width === k ? '✓' : ''}</span>${label}<span class="hint">${hint}</span></div>`).join('') + '<div class="mh" style="padding-top:6px">⌥Z cycles</div>';
+  m.onclick = (ev) => { const it = ev.target.closest('.mi'); if (it) { setWidth(it.dataset.w); closeMenu(); } };
+  $('.width-ctl').append(m); $('#width-btn').classList.add('on');
+};
+$('#sb-width').onclick = cycleWidth;
+
+/* Variant + layout tabs */
+const NOTES = {
+  a: '<b>A · Rendered only.</b> The ~75-char column from 005 A; the right margin stays empty. Navigation is scrolling plus the existing Source toggle.',
+  b: '<b>B · Rendered + outline.</b> The free right margin holds a sticky heading outline: active section, comment counts and changed sections per heading. When the pane is too narrow (Base | Head), the outline folds into a breadcrumb section picker.',
+  c: '<b>C · Source | Rendered.</b> Single-file review shows Monaco-style source next to the rendered column. Hover a block to see its lines; click a source line to jump; scrolling syncs by block. Base | Head keeps the A layout.',
+};
+$$('.variant-tab').forEach((t) => t.onclick = () => {
+  $$('.variant-tab').forEach((x) => x.classList.toggle('active', x === t));
+  document.body.dataset.v = t.dataset.variant; closeMenu(); $('#variant-note').innerHTML = NOTES[t.dataset.variant]; S.composer = null; render();
+});
+$$('.state-tab').forEach((t) => t.onclick = () => {
+  $$('.state-tab').forEach((x) => x.classList.toggle('active', x === t));
+  document.body.dataset.layout = t.dataset.layout; S.composer = null; render();
+});
+
+/* Sketch tools */
+$('#theme-sel').onchange = (e) => { document.querySelector('link[href*=themes]').href = '../themes/' + e.target.value + '.css'; setTimeout(measure, 50); };
+$$('[data-vp]').forEach((b) => b.onclick = () => {
+  $$('[data-vp]').forEach((x) => x.classList.toggle('on', x === b));
+  const w = +b.dataset.vp; const st = $('#stage'); st.style.maxWidth = w ? w + 'px' : ''; st.classList.toggle('constrained', !!w);
+  setTimeout(measure, 250);
+});
+$('#ruler-btn').onclick = (e) => { document.body.classList.toggle('ruler'); e.target.classList.toggle('on'); measure(); };
+
+$('#variant-note').innerHTML = NOTES.a;
+render();
+</script>
+</body>
+</html>
