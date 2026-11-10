@@ -11,6 +11,13 @@ const SOURCE_BLOCK_PATTERN =
 export type SourceBlockRange = Readonly<{ start: number; end: number }>;
 
 /**
+ * D-03: one heading entry in a rendered pane's sticky Outline, keyed by its block's
+ * 1-indexed inclusive source range (`start`/`end`, matching `SourceBlockRange`'s own
+ * convention) so `findNearestBlock`'s existing scroll-to-range path can locate it again.
+ */
+export type HeadingEntry = Readonly<{ level: number; text: string; start: number; end: number }>;
+
+/**
  * Scans rendered Markdown HTML for `data-source-start`/`data-source-end` attribute pairs and
  * returns them in document order. No DOM parsing is required: the attributes are
  * self-describing strings.
@@ -124,4 +131,23 @@ export function findNearestBlock<T extends { start: number; end: number }>(
  */
 export function shouldEmitScrollSync(programmaticScrollInFlight: boolean): boolean {
   return !programmaticScrollInFlight;
+}
+
+/**
+ * D-03: the sticky Outline's active-section rule — the last heading in document order
+ * whose live `top` (computed by the caller the same way `handleScroll`'s `visibleBlocks`
+ * does, relative to the scroller's own rect) has passed `thresholdPx` from the scroller's
+ * top edge, or the first heading if none has passed yet. `undefined` for an empty list.
+ *
+ * Stays pure arithmetic over plain numbers, mirroring `findTopmostVisibleBlock`.
+ */
+export function findActiveHeading<T extends { top: number }>(
+  headings: readonly T[],
+  thresholdPx = 24,
+): T | undefined {
+  if (headings.length === 0) return undefined;
+  for (let index = headings.length - 1; index >= 0; index -= 1) {
+    if (headings[index]!.top <= thresholdPx) return headings[index];
+  }
+  return headings[0];
 }

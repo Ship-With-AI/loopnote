@@ -48,3 +48,5 @@ Motion is functional only: drawer transitions, focus movement, and pending-state
 - The workbench supports 1050–1920px without page-level horizontal scroll; only the diff canvas scrolls horizontally (SHELL-06).
 - The side bar and bottom panel are independently shown, hidden, and resized by the reviewer (⌘B / Ctrl+B, ⌘J / Ctrl+J, or their title-bar toggles) rather than opening as breakpoint-driven overlays.
 - Below 1050px the layout is accepted debt (NARROW-01): no phone or narrow-laptop treatment is described or guaranteed.
+- The rendered Markdown pane's own scroller follows an independent 820px container-query breakpoint — below it the sticky Outline hides and the breadcrumb gains a section crumb — distinct from and in addition to the workbench-wide 1050px/760px breakpoints above.
+

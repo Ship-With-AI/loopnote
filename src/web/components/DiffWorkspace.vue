@@ -15,6 +15,7 @@ import {
   type DiffSide,
   type MonacoDiffAdapter,
 } from '../monaco/diff-adapter.js';
+import type { HeadingEntry } from '../model/rendered-markdown-blocks.js';
 import { diffThreadIds } from '../model/thread-zone-diff.js';
 import type { WorkspaceComment, WorkspaceComposer } from '../model/workspace-state.js';
 import type { ReadingWidthPreset } from '../model/reading-width.js';
@@ -69,6 +70,7 @@ const emit = defineEmits<{
   saveCommentEdit: [commentId: string];
   cancelCommentEdit: [commentId: string];
   toggleCommentCollapse: [commentId: string];
+  outlineUpdate: [payload: { headings: readonly HeadingEntry[]; active: HeadingEntry | undefined; folded: boolean }];
 }>();
 
 const navigate: AdapterNavigation = {
@@ -83,6 +85,7 @@ const navigate: AdapterNavigation = {
 const host = ref<HTMLElement>();
 const basePaneRef = ref<InstanceType<typeof RenderedMarkdownView>>();
 const headPaneRef = ref<InstanceType<typeof RenderedMarkdownView>>();
+const singlePanePaneRef = ref<InstanceType<typeof RenderedMarkdownView>>();
 const anchorAffordance = ref<AnchorAffordanceTarget>();
 const lineChanges = ref<readonly monaco.editor.ILineChange[]>([]);
 let adapter: MonacoDiffAdapter | undefined;
@@ -364,7 +367,14 @@ function focusEditorAtAnchor(side: DiffSide, line: number): void {
   adapter?.focusAnchor(side, line);
 }
 
-defineExpose({ focusComment, focusEditorAtAnchor, layout, nextChange, previousChange, revealComment });
+function scrollToHeading(side: DiffSide, start: number, end: number): void {
+  const pane = props.singlePaneSide !== undefined
+    ? singlePanePaneRef.value
+    : side === 'base' ? basePaneRef.value : headPaneRef.value;
+  pane?.scrollToRange(start + 1, end);
+}
+
+defineExpose({ focusComment, focusEditorAtAnchor, layout, nextChange, previousChange, revealComment, scrollToHeading });
 
 watch(() => [props.composer, props.comments, props.mutationsLocked] as const, () => {
   if (props.composer !== undefined) {
@@ -517,6 +527,7 @@ onBeforeUnmount(() => {
           <div ref="host" class="diff-workspace__editor" v-show="mode === 'source'" :aria-hidden="mode === 'rendered'" />
           <RenderedMarkdownView
             v-if="mode === 'rendered'"
+            ref="singlePanePaneRef"
             :content="singlePaneRenderedContent"
             :side="singlePaneRenderedSide"
             :comments="comments"
@@ -534,6 +545,7 @@ onBeforeUnmount(() => {
             @keep-writing="emit('keepWriting')"
             @ready="(fileId) => emit('ready', fileId)"
             @update-text="(text) => emit('updateText', text)"
+            @outline-update="(payload) => emit('outlineUpdate', payload)"
           />
         </template>
       </div>
@@ -611,6 +623,7 @@ onBeforeUnmount(() => {
           @ready="(fileId) => emit('ready', fileId)"
           @update-text="(text) => emit('updateText', text)"
           @scrolled-to-block="(range) => basePaneRef?.scrollToRange(range.start, range.end)"
+          @outline-update="(payload) => emit('outlineUpdate', payload)"
         />
       </div>
     </div>

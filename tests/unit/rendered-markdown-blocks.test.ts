@@ -6,6 +6,7 @@ import {
   buildImageRouteUrl,
   classifyBlockChange,
   extractSourceBlocks,
+  findActiveHeading,
   findNearestBlock,
   findTopmostVisibleBlock,
   shouldEmitScrollSync,
@@ -177,6 +178,20 @@ describe('shouldEmitScrollSync', () => {
 
   test('returns true when no programmatic scroll is in flight', () => {
     expect(shouldEmitScrollSync(false)).toBe(true);
+  });
+});
+
+describe('findActiveHeading', () => {
+  test('returns the last heading whose top has passed the threshold, in document order', () => {
+    expect(findActiveHeading([{ top: -50 }, { top: 10 }, { top: 300 }], 24)).toEqual({ top: 10 });
+  });
+
+  test('falls back to the first heading when none has passed the threshold yet', () => {
+    expect(findActiveHeading([{ top: 50 }, { top: 300 }], 24)).toEqual({ top: 50 });
+  });
+
+  test('returns undefined for an empty list', () => {
+    expect(findActiveHeading([], 24)).toBeUndefined();
   });
 });
 

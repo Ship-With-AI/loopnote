@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref, render, watch } from 'vue';
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, render, watch } from 'vue';
 import type * as monaco from 'monaco-editor';
 
 import type { DiffSide } from '../monaco/diff-adapter.js';
@@ -10,13 +10,16 @@ import {
   buildImageRouteUrl,
   classifyBlockChange,
   extractSourceBlocks,
+  findActiveHeading,
   findNearestBlock,
   findTopmostVisibleBlock,
   shouldEmitScrollSync,
+  type HeadingEntry,
 } from '../model/rendered-markdown-blocks.js';
 import CommentComposer from './CommentComposer.vue';
 import PathText from './ui/PathText.vue';
 import ReviewStateBadge from './ui/ReviewStateBadge.vue';
+import RenderedOutline from './workbench/RenderedOutline.vue';
 
 const props = withDefaults(defineProps<{
   content: string;
@@ -43,6 +46,7 @@ const emit = defineEmits<{
   ready: [fileId: string];
   updateText: [text: string];
   scrolledToBlock: [range: { start: number; end: number }];
+  outlineUpdate: [payload: { headings: readonly HeadingEntry[]; active: HeadingEntry | undefined; folded: boolean }];
 }>();
 
 type RenderedBlockEntry = Readonly<{ element: HTMLElement; contentElement: HTMLElement; start: number; end: number }>;
@@ -51,6 +55,56 @@ const scroller = ref<HTMLElement>();
 const doc = ref<HTMLElement>();
 const measure = computed(() => measureFor(props.readingWidth));
 const blocks = ref<RenderedBlockEntry[]>([]);
+const headingBlocks = computed(() => blocks.value.filter((block) => /^H[1-6]$/u.test(block.contentElement.tagName)));
+const headings = computed<readonly HeadingEntry[]>(() => headingBlocks.value.map((block) => ({
+  level: Number(block.contentElement.tagName[1]),
+  text: block.contentElement.textContent ?? '',
+  start: block.start,
+  end: block.end,
+})));
+/**
+ * D-03: the last heading in document order whose block starts at or before `line`
+ * (1-indexed, matching `comment.line`'s convention) — the section a comment or change
+ * at that line belongs to.
+ */
+function sectionForLine(line: number): HeadingEntry | undefined {
+  let current: HeadingEntry | undefined;
+  for (const heading of headings.value) {
+    if (heading.start + 1 <= line) current = heading;
+    else break;
+  }
+  return current;
+}
+const outlineCommentCounts = computed<ReadonlyMap<number, number>>(() => {
+  const counts = new Map<number, number>();
+  for (const comment of props.comments) {
+    if (comment.fileId !== props.fileId || comment.state !== 'open') continue;
+    const section = sectionForLine(comment.line);
+    if (section === undefined) continue;
+    counts.set(section.start, (counts.get(section.start) ?? 0) + 1);
+  }
+  return counts;
+});
+// `props.changes` carries the full Base/Head diff array regardless of which side this pane
+// renders (DiffWorkspace.vue passes the same `lineChanges` to all three mounts), so both
+// dots can be classified here without new cross-component wiring.
+const outlineBaseChanged = computed<ReadonlySet<number>>(() => {
+  const starts = new Set<number>();
+  for (const heading of headings.value) {
+    if (classifyBlockChange(heading.start + 1, heading.end, 'base', props.changes ?? null) !== undefined) starts.add(heading.start);
+  }
+  return starts;
+});
+const outlineHeadChanged = computed<ReadonlySet<number>>(() => {
+  const starts = new Set<number>();
+  for (const heading of headings.value) {
+    if (classifyBlockChange(heading.start + 1, heading.end, 'head', props.changes ?? null) !== undefined) starts.add(heading.start);
+  }
+  return starts;
+});
+const activeHeading = ref<HeadingEntry>();
+const outlineFolded = ref(false);
+let outlineResizeObserver: ResizeObserver | undefined;
 const programmaticScrollInFlight = ref(false);
 const html = computed(() => renderMarkdownPreview(props.content));
 
@@ -243,9 +297,29 @@ function buildBlocks(): void {
   applyMarkers();
   renderAnnotations();
   emit('ready', props.fileId);
+  void nextTick(syncOutline);
+}
+
+/**
+ * D-03: recomputes the active heading from each heading block's live `top` relative to
+ * the scroller, and re-emits the combined outline payload (`headings`/`active`/`folded`)
+ * the parent relays to `RenderedOutline.vue`/`Breadcrumbs.vue`.
+ */
+function syncOutline(): void {
+  const host = scroller.value;
+  if (host === undefined) return;
+
+  const containerRect = host.getBoundingClientRect();
+  const headingTops = headingBlocks.value.map((block, index) => ({
+    ...headings.value[index]!,
+    top: block.element.getBoundingClientRect().top - containerRect.top,
+  }));
+  activeHeading.value = findActiveHeading(headingTops, 24);
+  emit('outlineUpdate', { headings: headings.value, active: activeHeading.value, folded: outlineFolded.value });
 }
 
 function handleScroll(): void {
+  syncOutline();
   if (!shouldEmitScrollSync(programmaticScrollInFlight.value)) return;
 
   const host = scroller.value;
@@ -263,22 +337,29 @@ function handleScroll(): void {
   emit('scrolledToBlock', { start: topmost.start, end: topmost.end });
 }
 
-defineExpose({
-  scrollToRange(startLine: number, endLine: number): void {
-    const block = findNearestBlock(blocks.value, startLine, endLine);
-    if (block === undefined) return;
+function scrollToRange(startLine: number, endLine: number): void {
+  const block = findNearestBlock(blocks.value, startLine, endLine);
+  if (block === undefined) return;
 
-    programmaticScrollInFlight.value = true;
-    block.element.scrollIntoView({ block: 'nearest' });
-    requestAnimationFrame(() => {
-      programmaticScrollInFlight.value = false;
-    });
-  },
-});
+  programmaticScrollInFlight.value = true;
+  block.element.scrollIntoView({ block: 'nearest' });
+  requestAnimationFrame(() => {
+    programmaticScrollInFlight.value = false;
+  });
+}
+
+defineExpose({ scrollToRange });
 
 onMounted(() => {
   buildBlocks();
   scroller.value?.addEventListener('scroll', handleScroll, { passive: true });
+  if (scroller.value !== undefined) {
+    outlineResizeObserver = new ResizeObserver((entries) => {
+      outlineFolded.value = (entries[0]?.contentRect.width ?? 0) < 820;
+      syncOutline();
+    });
+    outlineResizeObserver.observe(scroller.value);
+  }
 });
 watch(() => [props.content, props.fileId, props.side] as const, buildBlocks);
 watch(() => [props.comments, props.composer] as const, renderAnnotations, { deep: true });
@@ -289,6 +370,7 @@ watch(() => props.mutationsLocked, () => {
 
 onBeforeUnmount(() => {
   scroller.value?.removeEventListener('scroll', handleScroll);
+  outlineResizeObserver?.disconnect();
   removeActiveButton();
   clearAnnotations();
 });
@@ -298,6 +380,14 @@ onBeforeUnmount(() => {
   <div ref="scroller" class="rendered-markdown">
     <div class="rendered-markdown__layout">
       <div ref="doc" class="rendered-markdown__doc" :style="{ maxWidth: measure !== undefined ? `calc(${measure} + 64px)` : 'none' }" />
+      <RenderedOutline
+        :headings="headings"
+        :active="activeHeading"
+        :comment-counts="outlineCommentCounts"
+        :base-changed="outlineBaseChanged"
+        :head-changed="outlineHeadChanged"
+        @select="(heading) => scrollToRange(heading.start + 1, heading.end)"
+      />
     </div>
   </div>
 </template>

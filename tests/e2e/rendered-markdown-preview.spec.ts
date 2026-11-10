@@ -279,6 +279,71 @@ test('D-02: reading width is adjustable from the editor-title menu and the statu
   }
 });
 
+test('D-03: sticky outline tracks the active section and folds into a breadcrumb section picker below 820px', async ({ browser, page }, testInfo) => {
+  assertChromium(browser, testInfo);
+  const fixture = await createGitFixture({ markdownPreview: true });
+  const filler = Array.from({ length: 40 }, (_, index) => `Filler line ${index + 1} to push later headings below the fold.`).join('\n\n');
+  await fixture.write(
+    'docs/added-note.md',
+    [
+      '# Added Note',
+      '',
+      'This file exists only on head, for single-pane markdown preview testing.',
+      '',
+      '## Second Heading',
+      '',
+      filler,
+      '',
+      '## Third Heading',
+      '',
+      'Third section content.',
+      '',
+      filler,
+      '',
+    ].join('\n'),
+  );
+  fixture.git(['add', '-A']);
+  fixture.git(['commit', '-m', 'add more headings for outline coverage']);
+  const running = startGeneratedCli(fixture);
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openGeneratedReview(page, await waitForLoopbackUrl(running));
+
+    // Side-by-side: docs/preview.md's rendered pane is under 820px per pane, folding the
+    // Outline into a breadcrumb section crumb.
+    await page.getByRole('treeitem', { name: /preview\.md/ }).click();
+    await page.getByRole('button', { name: 'Rendered' }).click();
+    await expect(page.locator('.rendered-outline:visible')).toHaveCount(0);
+    const sectionCrumb = page.locator('.breadcrumbs__section-crumb');
+    await expect(sectionCrumb).toBeVisible();
+    await sectionCrumb.click();
+    const menu = page.getByRole('menu', { name: 'Outline' });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /Preview Heading/ })).toBeVisible();
+    await menu.getByRole('menuitem', { name: /Preview Heading/ }).click();
+    await expect(menu).toBeHidden();
+
+    // Single-pane: docs/added-note.md (status added) always renders full-width, wide enough
+    // for the sticky Outline.
+    await page.getByRole('treeitem', { name: /added-note\.md/ }).click();
+    await page.getByRole('button', { name: 'Rendered' }).click();
+    await expect(page.getByRole('button', { name: 'Rendered' })).toHaveAttribute('aria-pressed', 'true');
+    const outlineItems = page.locator('.rendered-outline__item');
+    await expect(outlineItems).toHaveCount(3);
+    await expect(outlineItems.first()).toHaveAttribute('aria-current', 'true');
+    await page.locator('.rendered-markdown').evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(outlineItems.last()).toHaveAttribute('aria-current', 'true');
+    await outlineItems.last().click();
+    await expect(page.locator('.rendered-block').filter({ hasText: 'Third section content.' }).first()).toBeInViewport();
+  } finally {
+    await stopGeneratedCli(running);
+    await fixture.cleanup();
+  }
+});
+
 test('adds a comment from a rendered block and sees its full source range anchored and highlighted (A-01)', async ({ browser, page }, testInfo) => {
   assertChromium(browser, testInfo);
   const fixture = await createGitFixture({ markdownPreview: true });

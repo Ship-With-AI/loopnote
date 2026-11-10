@@ -57,6 +57,7 @@ import {
 import { singlePaneSideFor } from './model/single-pane-layout.js';
 import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.js';
 import { cycleReadingWidth, type ReadingWidthPreset } from './model/reading-width.js';
+import type { HeadingEntry } from './model/rendered-markdown-blocks.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
 import type { DraftMutationRequest } from '../contracts/api.js';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
@@ -113,6 +114,9 @@ const activeFileMode = computed(() => fileModeByFileId.value.get(selectedContent
 const isRenderedMarkdownActive = computed(() =>
   isMarkdownPath(selectedPath.value) && activeFileMode.value === 'rendered',
 );
+const renderedHeadings = shallowRef<readonly HeadingEntry[]>([]);
+const renderedActiveSection = shallowRef<HeadingEntry>();
+const renderedOutlineFolded = ref(false);
 const shellModalOpen = computed(() => shellDialog.value !== null);
 const liveMessage = ref('');
 const liveMessageVersion = ref(0);
@@ -1692,7 +1696,13 @@ onBeforeUnmount(() => {
               @select-file="selectFile"
             />
           </section>
-          <Breadcrumbs :path="selectedPath" />
+          <Breadcrumbs
+            :path="selectedPath"
+            :headings="isRenderedMarkdownActive ? renderedHeadings : undefined"
+            :active-section="isRenderedMarkdownActive ? renderedActiveSection : undefined"
+            :folded="isRenderedMarkdownActive ? renderedOutlineFolded : undefined"
+            @select="(heading) => diffWorkspace?.scrollToHeading(singlePaneSide ?? 'head', heading.start, heading.end)"
+          />
           <section v-if="orphanedGroups.length > 0" class="conversation-card" aria-labelledby="orphaned-comments-heading">
             <header class="conversation-card__header">
               <div class="conversation-card__identity">
@@ -1774,6 +1784,7 @@ onBeforeUnmount(() => {
             @update-comment-edit-text="(commentId, text) => { reviewState?.setCommentBuffer(commentId, text); refreshReviewSnapshot(); }"
             @save-comment-edit="saveCommentEdit"
             @cancel-comment-edit="cancelCommentEdit"
+            @outline-update="(event) => { renderedHeadings = event.headings; renderedActiveSection = event.active; renderedOutlineFolded = event.folded; }"
           />
         </template>
       </template>

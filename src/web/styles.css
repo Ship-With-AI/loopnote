@@ -2457,6 +2457,76 @@ h3.conversation-card__identity {
   min-width: 0;
 }
 
+.rendered-outline {
+  position: sticky;
+  top: 0;
+  flex: 0 0 200px;
+  width: 200px;
+  padding: 20px 12px 24px 0;
+  font-size: var(--font-size-metadata);
+  line-height: 20px;
+}
+
+.rendered-outline__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 22px;
+  padding-inline-start: var(--space-2);
+  border-left: 1px solid var(--border-default);
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.rendered-outline__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rendered-outline__item:hover {
+  color: var(--text-primary);
+  background: var(--surface-interactive-hover);
+}
+
+.rendered-outline__item[aria-current="true"] {
+  color: var(--text-primary);
+  border-left: 2px solid var(--interactive-accent);
+  margin-left: -1px;
+}
+
+.rendered-outline__comment-count {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rendered-outline__changed-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-modified-foreground);
+}
+
+.rendered-outline__changed-dot--base {
+  background: var(--status-deleted-foreground);
+}
+
+.rendered-outline__changed-dot--head {
+  background: var(--status-added-foreground);
+}
+
+@container (max-width: 820px) {
+  .rendered-markdown__layout {
+    display: block;
+  }
+
+  .rendered-outline {
+    display: none;
+  }
+}
+
 .rendered-block {
   position: relative;
   padding: var(--space-1) 0;
