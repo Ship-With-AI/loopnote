@@ -6,8 +6,8 @@ current_phase: null
 status: complete
 stopped_at: npm 2.1.0 published and verified; no next milestone started
 last_updated: "2026-11-07T11:05:50+00:00"
-last_activity: 2026-11-07
-last_activity_desc: Quick task 261107-g4w published verified npm 2.1.0; temporary release transports revoked
+last_activity: 2026-11-10
+last_activity_desc: Quick task 261110-l0w rendered Markdown default view, reading width, and outline
 progress:
   total_phases: 8
   completed_phases: 8
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-07)
 Phase: None — completed milestone archived
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-11-07 — Completed quick task 261107-g4w: verified npm 2.1.0 publication from source 326c0b5 through CI run 42365448405/1
+Last activity: 2026-11-10 — Completed quick task 261110-l0w: Rendered Markdown default view for artifacts, adjustable reading width, sticky outline
 
 ## Performance Metrics
 
@@ -298,6 +298,7 @@ None yet.
 | 261031-q09 | Fix open-runtime-session helper stale .monaco-diff-editor assertion | 2026-10-31 | 5bde4cd | Verified | [261031-q09-fix-open-runtime-session-helper-stale-mo](./quick/261031-q09-fix-open-runtime-session-helper-stale-mo/) |
 | 261103-gl9 | Fix selector-drift-ui exact-patch fixture ZodError (spec :423/:441) | 2026-11-03 | 7d4fd07 | Verified | [261103-gl9-fix-selector-drift-ui-exact-patch-fixtur](./quick/261103-gl9-fix-selector-drift-ui-exact-patch-fixtur/) |
 | 261107-g4w | Publish verified Loopnote 2.1.0 through trusted npm workflow | 2026-11-07 | 326c0b5 | Verified | [261107-g4w-publish-loopnote-2-1-0-through-verified-](./quick/261107-g4w-publish-loopnote-2-1-0-through-verified-/) |
+| 261110-l0w | Rendered Markdown: default view for artifacts, adjustable reading width, sticky outline | 2026-11-10 | 0a0be96 | Verified | [261110-l0w-rendered-markdown-default-view-for-artif](./quick/261110-l0w-rendered-markdown-default-view-for-artif/) |
 
 ## Deferred Items
 
