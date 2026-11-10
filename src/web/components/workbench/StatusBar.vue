@@ -22,6 +22,7 @@ import { computed, ref } from 'vue';
 
 import type { SessionResponse } from '../../../contracts/api';
 import { RENAME_MAP } from '../../../domain/product-identity';
+import { READING_WIDTH_PRESETS, type ReadingWidthPreset } from '../../model/reading-width.js';
 import UiIcon from '../ui/UiIcon.vue';
 
 const props = defineProps<{
@@ -34,16 +35,21 @@ const props = defineProps<{
   readonly supportEnabled?: boolean;
   readonly supportInert?: boolean;
   readonly supportOpen?: boolean;
+  readonly readingWidth?: ReadingWidthPreset;
 }>();
 
 const emit = defineEmits<{
   openPanel: [tab: 'comments' | 'export'];
   support: [];
+  cycleReadingWidth: [];
 }>();
 
 const support = ref<HTMLButtonElement>();
 
 const openSegment = computed(() => openCommentSegment(props.openCommentCount));
+const readingWidthLabel = computed(() =>
+  READING_WIDTH_PRESETS.find((entry) => entry.id === props.readingWidth)?.label,
+);
 const staleSegment = computed(() => staleCommentSegment(props.staleCommentCount));
 const emphasizedLabel = computed(() => emphasisLabel(props.attachedLifecycle));
 const emphasizedBusy = computed(() => props.attachedLifecycle === 'finishing');
@@ -70,6 +76,13 @@ defineExpose({ focusSupport });
           : `Comments: ${openSegment}, ${staleSegment}`"
         @click="emit('openPanel', 'comments')"
       ><span aria-hidden="true">💬</span> {{ openSegment }}<template v-if="staleSegment !== undefined"> · <span class="statusbar__stale">{{ staleSegment }}</span></template></button>
+      <button
+        v-if="readingWidth !== undefined"
+        type="button"
+        class="statusbar__item"
+        :aria-label="`Reading width: ${readingWidthLabel}`"
+        @click="emit('cycleReadingWidth')"
+      >Width: {{ readingWidthLabel }}</button>
       <button
         v-if="exportSupported"
         type="button"

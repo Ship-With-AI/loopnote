@@ -3,6 +3,7 @@ import { computed, h, onBeforeUnmount, onMounted, ref, render, watch } from 'vue
 import type * as monaco from 'monaco-editor';
 
 import type { DiffSide } from '../monaco/diff-adapter.js';
+import { measureFor, type ReadingWidthPreset } from '../model/reading-width.js';
 import type { WorkspaceComment, WorkspaceComposer } from '../model/workspace-state.js';
 import { renderMarkdownPreview } from '../model/markdown-preview.js';
 import {
@@ -17,7 +18,7 @@ import CommentComposer from './CommentComposer.vue';
 import PathText from './ui/PathText.vue';
 import ReviewStateBadge from './ui/ReviewStateBadge.vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   content: string;
   side: DiffSide;
   comments: readonly WorkspaceComment[];
@@ -27,7 +28,10 @@ const props = defineProps<{
   fileId: string;
   sessionToken: string;
   changes?: readonly monaco.editor.ILineChange[] | null;
-}>();
+  readingWidth?: ReadingWidthPreset;
+}>(), {
+  readingWidth: 'comfortable',
+});
 
 const emit = defineEmits<{
   add: [];
@@ -43,7 +47,9 @@ const emit = defineEmits<{
 
 type RenderedBlockEntry = Readonly<{ element: HTMLElement; contentElement: HTMLElement; start: number; end: number }>;
 
-const container = ref<HTMLElement>();
+const scroller = ref<HTMLElement>();
+const doc = ref<HTMLElement>();
+const measure = computed(() => measureFor(props.readingWidth));
 const blocks = ref<RenderedBlockEntry[]>([]);
 const programmaticScrollInFlight = ref(false);
 const html = computed(() => renderMarkdownPreview(props.content));
@@ -200,7 +206,7 @@ function buildBlocks(): void {
   removeActiveButton();
   clearAnnotations();
 
-  const host = container.value;
+  const host = doc.value;
   if (host === undefined) return;
 
   const parsed = document.createElement('div');
@@ -242,7 +248,7 @@ function buildBlocks(): void {
 function handleScroll(): void {
   if (!shouldEmitScrollSync(programmaticScrollInFlight.value)) return;
 
-  const host = container.value;
+  const host = scroller.value;
   if (host === undefined) return;
 
   const containerRect = host.getBoundingClientRect();
@@ -272,7 +278,7 @@ defineExpose({
 
 onMounted(() => {
   buildBlocks();
-  container.value?.addEventListener('scroll', handleScroll, { passive: true });
+  scroller.value?.addEventListener('scroll', handleScroll, { passive: true });
 });
 watch(() => [props.content, props.fileId, props.side] as const, buildBlocks);
 watch(() => [props.comments, props.composer] as const, renderAnnotations, { deep: true });
@@ -282,12 +288,16 @@ watch(() => props.mutationsLocked, () => {
 });
 
 onBeforeUnmount(() => {
-  container.value?.removeEventListener('scroll', handleScroll);
+  scroller.value?.removeEventListener('scroll', handleScroll);
   removeActiveButton();
   clearAnnotations();
 });
 </script>
 
 <template>
-  <div ref="container" class="rendered-markdown" />
+  <div ref="scroller" class="rendered-markdown">
+    <div class="rendered-markdown__layout">
+      <div ref="doc" class="rendered-markdown__doc" :style="{ maxWidth: measure !== undefined ? `calc(${measure} + 64px)` : 'none' }" />
+    </div>
+  </div>
 </template>

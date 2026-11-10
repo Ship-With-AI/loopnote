@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 import type { SessionFile } from '../../../contracts/api.js';
 import { RENAME_MAP } from '../../../domain/product-identity.js';
 import { singlePaneSideFor, wasModeKind } from '../../model/single-pane-layout.js';
 import { isMarkdownPath } from '../../model/markdown-view-default.js';
+import { READING_WIDTH_PRESETS, type ReadingWidthPreset } from '../../model/reading-width.js';
 import PathDisplay from '../PathDisplay.vue';
 import StatusBadge from '../StatusBadge.vue';
 import UiIcon from '../ui/UiIcon.vue';
 import UiTooltip from '../ui/UiPrimitives.vue';
+import ReadingWidthMenu from '../ReadingWidthMenu.vue';
 
 const props = defineProps<{
   readonly filesDrawer: boolean;
@@ -23,6 +25,7 @@ const props = defineProps<{
   hasThreadsAnywhere: boolean;
   anyThreadExpanded: boolean;
   hasCommentsInCurrentFile: boolean;
+  readingWidth: ReadingWidthPreset;
 }>();
 
 const emit = defineEmits<{
@@ -36,6 +39,7 @@ const emit = defineEmits<{
   previousThread: [];
   nextThread: [];
   toggleThreadsCollapsed: [];
+  'update:reading-width': [preset: ReadingWidthPreset];
 }>();
 
 const filesToggle = ref<HTMLButtonElement>();
@@ -83,6 +87,24 @@ const counts = computed(() => props.selectedFile !== undefined
   ? `+${props.selectedFile.additions} −${props.selectedFile.deletions}`
   : undefined);
 const isMarkdownFile = computed(() => isMarkdownPath(effectivePath.value));
+const readingWidthLabel = computed(() =>
+  READING_WIDTH_PRESETS.find((entry) => entry.id === props.readingWidth)?.label ?? '',
+);
+const readingWidthButton = ref<HTMLButtonElement>();
+const readingWidthMenuOpen = ref(false);
+
+function focusReadingWidthButton(): void {
+  void nextTick(() => readingWidthButton.value?.focus());
+}
+
+function closeReadingWidthMenu(): void {
+  readingWidthMenuOpen.value = false;
+  focusReadingWidthButton();
+}
+
+function toggleReadingWidthMenu(): void {
+  readingWidthMenuOpen.value = !readingWidthMenuOpen.value;
+}
 
 function focusFilesToggle(): void {
   filesToggle.value?.focus();
@@ -214,6 +236,27 @@ defineExpose({ focusFilesToggle, focusHeading });
             <UiIcon name="markdown-preview" />
           </button>
         </UiTooltip>
+        <div v-if="mode === 'rendered'" class="editor-title__reading-width">
+          <UiTooltip :text="`Reading width: ${readingWidthLabel} (⌥Z cycles)`">
+            <button
+              ref="readingWidthButton"
+              type="button"
+              class="ui-button ui-button--icon"
+              aria-label="Reading width (⌥Z cycles)"
+              aria-haspopup="menu"
+              :aria-expanded="readingWidthMenuOpen"
+              @click="toggleReadingWidthMenu"
+            >
+              <UiIcon name="reading-width" />
+            </button>
+          </UiTooltip>
+          <ReadingWidthMenu
+            :open="readingWidthMenuOpen"
+            :current="readingWidth"
+            @update:reading-width="(preset) => emit('update:reading-width', preset)"
+            @close="closeReadingWidthMenu"
+          />
+        </div>
       </div>
     </template>
     <span class="editor-title__separator" aria-hidden="true" />
@@ -286,6 +329,11 @@ defineExpose({ focusFilesToggle, focusHeading });
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-1);
+}
+
+.editor-title__reading-width {
+  position: relative;
+  display: inline-flex;
 }
 
 .editor-title__separator {

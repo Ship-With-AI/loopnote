@@ -241,6 +241,44 @@ test('toggles source and rendered views in single-pane and side-by-side layouts'
   }
 });
 
+test('D-02: reading width is adjustable from the editor-title menu and the status bar, and caps the rendered column in em', async ({ browser, page }, testInfo) => {
+  assertChromium(browser, testInfo);
+  const fixture = await createGitFixture({ markdownPreview: true });
+  const running = startGeneratedCli(fixture);
+
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openGeneratedReview(page, await waitForLoopbackUrl(running));
+
+    await page.getByRole('treeitem', { name: /preview\.md/ }).click();
+    await page.getByRole('button', { name: 'Rendered' }).click();
+
+    const doc = page.locator('.rendered-markdown__doc').first();
+    // Comfortable is the session default: 35em + 64px gutter at the 14px prose size.
+    await expect(doc).toHaveCSS('max-width', '554px');
+
+    const readingWidthButton = page.getByRole('button', { name: 'Reading width (⌥Z cycles)' });
+    await readingWidthButton.click();
+    const menu = page.getByRole('menu', { name: 'Reading width' });
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitemradio', { name: /Narrow/ }).click();
+    // Narrow: 28em + 64px.
+    await expect(doc).toHaveCSS('max-width', '456px');
+
+    const statusBarWidthItem = page.getByRole('button', { name: /Reading width:/ });
+    await statusBarWidthItem.click();
+    // Cycling from Narrow advances to Comfortable: 35em + 64px.
+    await expect(doc).toHaveCSS('max-width', '554px');
+
+    await page.keyboard.press('Alt+KeyZ');
+    // Cycling from Comfortable advances to Wide: 44em + 64px.
+    await expect(doc).toHaveCSS('max-width', '680px');
+  } finally {
+    await stopGeneratedCli(running);
+    await fixture.cleanup();
+  }
+});
+
 test('adds a comment from a rendered block and sees its full source range anchored and highlighted (A-01)', async ({ browser, page }, testInfo) => {
   assertChromium(browser, testInfo);
   const fixture = await createGitFixture({ markdownPreview: true });

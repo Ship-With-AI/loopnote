@@ -17,6 +17,7 @@ import {
 } from '../monaco/diff-adapter.js';
 import { diffThreadIds } from '../model/thread-zone-diff.js';
 import type { WorkspaceComment, WorkspaceComposer } from '../model/workspace-state.js';
+import type { ReadingWidthPreset } from '../model/reading-width.js';
 import { configureMonacoWorkers, languageForPath } from '../monaco/configure.js';
 
 const props = withDefaults(defineProps<{
@@ -32,6 +33,7 @@ const props = withDefaults(defineProps<{
   sourceKind?: 'range' | 'exact-patch';
   mode?: 'source' | 'rendered';
   renderSideBySide?: boolean;
+  readingWidth?: ReadingWidthPreset;
   collapsedByCommentId?: ReadonlyMap<string, boolean>;
   editingCommentId?: string;
   commentBuffers?: ReadonlyMap<string, string>;
@@ -39,6 +41,7 @@ const props = withDefaults(defineProps<{
   sourceKind: 'range',
   mode: 'source',
   renderSideBySide: true,
+  readingWidth: 'comfortable',
   collapsedByCommentId: () => new Map(),
   commentBuffers: () => new Map(),
 });
@@ -522,6 +525,7 @@ onBeforeUnmount(() => {
             :path="path"
             :file-id="content.fileId"
             :session-token="sessionToken"
+            :reading-width="readingWidth"
             @add="emit('add')"
             @cancel="emit('cancel')"
             @confirm-discard="emit('confirmDiscard')"
@@ -574,6 +578,7 @@ onBeforeUnmount(() => {
           :path="path"
           :file-id="content.fileId"
           :session-token="sessionToken"
+          :reading-width="readingWidth"
           @add="emit('add')"
           @cancel="emit('cancel')"
           @confirm-discard="emit('confirmDiscard')"
@@ -596,6 +601,7 @@ onBeforeUnmount(() => {
           :path="path"
           :file-id="content.fileId"
           :session-token="sessionToken"
+          :reading-width="readingWidth"
           @add="emit('add')"
           @cancel="emit('cancel')"
           @confirm-discard="emit('confirmDiscard')"

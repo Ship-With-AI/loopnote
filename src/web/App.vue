@@ -56,6 +56,7 @@ import {
 } from './model/selector-drift-state.js';
 import { singlePaneSideFor } from './model/single-pane-layout.js';
 import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.js';
+import { cycleReadingWidth, type ReadingWidthPreset } from './model/reading-width.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
 import type { DraftMutationRequest } from '../contracts/api.js';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
@@ -102,12 +103,16 @@ const panelState = createPanelState();
 const PANEL_TAB_LABELS: Record<PanelTab, string> = { comments: 'Comments', summary: 'Summary', export: 'Export' };
 const panelOpen = ref(false);
 const renderSideBySide = ref(true);
+const readingWidth = ref<ReadingWidthPreset>('comfortable');
 const fileModeByFileId = shallowRef<Map<string, 'source' | 'rendered'>>(new Map());
 const activeFileMode = computed(() => fileModeByFileId.value.get(selectedContent.value?.fileId ?? '') ?? defaultFileMode({
   isMarkdownPath: isMarkdownPath(selectedPath.value),
   session: isStandaloneSession.value ? 'standalone' : isUncommittedSession.value ? 'uncommitted' : 'other',
   fileStatusKind: selectedFile.value?.status.kind,
 }));
+const isRenderedMarkdownActive = computed(() =>
+  isMarkdownPath(selectedPath.value) && activeFileMode.value === 'rendered',
+);
 const shellModalOpen = computed(() => shellDialog.value !== null);
 const liveMessage = ref('');
 const liveMessageVersion = ref(0);
@@ -1208,6 +1213,9 @@ function handleKeydown(event: KeyboardEvent): void {
   } else if (event.altKey && event.key === 'F9') {
     event.preventDefault();
     event.shiftKey ? jumpThread('next') : jumpThread('previous');
+  } else if (event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    readingWidth.value = cycleReadingWidth(readingWidth.value);
   } else if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'r' && isUncommittedSession.value) {
     event.preventDefault();
     void performRefresh();
@@ -1647,6 +1655,7 @@ onBeforeUnmount(() => {
             :has-threads-anywhere="hasThreadsAnywhere"
             :any-thread-expanded="anyThreadExpanded"
             :has-comments-in-current-file="hasCommentsInCurrentFile"
+            :reading-width="readingWidth"
             @toggle-files="toggleSidebar"
             @toggle-mode="(mode) => selectedContent !== undefined && setFileMode(selectedContent.fileId, mode)"
             @previous-file="previousFile"
@@ -1657,6 +1666,7 @@ onBeforeUnmount(() => {
             @previous-thread="() => jumpThread('previous')"
             @next-thread="() => jumpThread('next')"
             @toggle-threads-collapsed="toggleThreadsCollapsed"
+            @update:reading-width="(preset) => (readingWidth = preset)"
           />
           <section
             v-if="hasUnverifiedAnchors || (capturedFilesChanged > 0 && !dismissedCaptureBanner) || refreshSummary !== undefined || (recoveryAvailable && !recoveryOfferDismissed)"
@@ -1738,6 +1748,7 @@ onBeforeUnmount(() => {
             :head-oid="singlePaneHeadOid"
             :mutations-locked="attachedMutationLocked || refreshBusy"
             :render-side-by-side="renderSideBySide"
+            :reading-width="readingWidth"
             :collapsed-by-comment-id="collapsedByCommentId"
             :editing-comment-id="editingCommentId"
             :comment-buffers="reviewDraft?.commentBuffers"
@@ -1821,8 +1832,10 @@ onBeforeUnmount(() => {
           :support-enabled="supportEnabled"
           :support-inert="supportDialogOpen"
           :support-open="supportDialogOpen"
+          :reading-width="isRenderedMarkdownActive ? readingWidth : undefined"
           @open-panel="openPanel"
           @support="openSupportDialog"
+          @cycle-reading-width="readingWidth = cycleReadingWidth(readingWidth)"
         />
       </template>
     </WorkbenchShell>
