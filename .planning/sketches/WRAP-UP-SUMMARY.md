@@ -1,8 +1,8 @@
 # Sketch Wrap-Up Summary
 
-**Date:** 2026-11-04
-**Sketches processed:** 4
-**Design areas:** Workbench shell, Changed-files tree, Comments and export, Tokens and density
+**Date:** 2026-11-04 (001–004), 2026-11-10 (005–006)
+**Sketches processed:** 6
+**Design areas:** Workbench shell, Changed-files tree, Comments and export, Tokens and density, Rendered Markdown
 **Skill output:** `./.kimi-code/skills/sketch-findings-loopnote/`
 
 ## Included Sketches
@@ -13,8 +13,10 @@
 | 002 | comparison-identity | A: Title bar center pill | Workbench shell |
 | 003 | explorer-tree | A: Folder tree | Changed-files tree |
 | 004 | comment-threads | A: Inline threads + bottom panel | Comments and export |
+| 005 | reading-measure | C: Adjustable width (default ~75 chars, left-aligned) | Rendered Markdown |
+| 006 | rendered-layout | B: Sticky outline; breadcrumb section picker when narrow | Rendered Markdown |
 
-All four also feed **Tokens and density** (cross-cutting).
+001–004 also feed **Tokens and density** (cross-cutting).
 
 ## Excluded Sketches
 
@@ -45,3 +47,19 @@ The workbench takes VS Code's shape and keeps Loopnote's own palette and type to
 - New home for the voluntary-support entry point.
 - `DESIGN.md` § Composition and § Geometry rewrite.
 - Tree virtualization for 400+ files.
+
+## 2026-11-10 session: Rendered Markdown (005–006)
+
+**Problem:** `.rendered-markdown` in `src/web/styles.css` has no `max-width`, so rendered prose runs the full editor width.
+
+**Key decisions:**
+
+- **Measure:** left-aligned prose column capped at `35em` of the 14px prose font (~75 characters). Caps are written in `em`; `ch` overshoots by ~1.3x (`72ch` measured ~95 characters).
+- **Adjustable width:** editor-title "Reading width" menu, Narrow 28em / Comfortable 35em (default) / Wide 44em / Full; `⌥Z` cycles; status-bar item shows and cycles the preset.
+- **Wide content:** tables and code stay in the column and scroll horizontally; threads match the prose width. Breakout (centered column, wider tables/code) rejected.
+- **Typography:** VS Code Markdown preview with Loopnote tokens: 14/22px prose, ruled h1 26px and h2 19px, muted mono front-matter table.
+- **Outline:** sticky heading outline in the freed right margin with active-section bar, per-section comment counts and changed-section dots; below ~820px of pane width it folds into a breadcrumb section picker. Source-next-to-rendered rejected (halves the reading width).
+
+**Open questions:** whether the width preset persists beyond the session; whether short documents show the outline; keyboard navigation of outline and section picker.
+
+**Related:** `.planning/notes/markdown-rendered-default.md` and `.planning/todos/pending/default-rendered-markdown-for-artifacts.md` (Rendered as the default view for artifact reviews).
