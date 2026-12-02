@@ -21,7 +21,7 @@ findings:
   warning: 1
   info: 0
   total: 3
-status: issues_found
+status: fixed
 ---
 
 # Phase 26: Code Review Report (Independent)
@@ -29,7 +29,7 @@ status: issues_found
 **Reviewed:** 2026-12-02
 **Depth:** standard
 **Files Reviewed:** 12
-**Status:** issues_found
+**Status:** fixed
 
 ## Summary
 
@@ -78,6 +78,18 @@ The new e2e test (`tests/e2e/inline-comment-threads.spec.ts:564-598`) does not e
 This defeats the OCC guarantee for everyone else sharing the draft: a concurrent, unrelated mutation (e.g. the developer resolving the thread, or the agent's own reply once Phase 27 lands) that legitimately observed `revision = N` will now get spuriously rejected with `revisionConflict` against `N+1`, even though nothing visible changed. It also means the "idempotent retry" is not idempotent at the state level — only at the content level.
 
 **Fix:** In `draft-store.ts`'s `mutate()`, detect the no-op case (e.g. `applied.draft === current` by reference, which is true only for this dedupe branch) and return `{ kind: 'accepted', draft: current }` without bumping `revision` or calling `commit()`.
+
+---
+
+## Fixes
+
+All three findings are fixed, each in its own atomic commit. Details: `26-REVIEW-FIX.md`.
+
+| Finding | Commit | Fix |
+|---------|--------|-----|
+| CR-01 | `329e293` | `DraftCommentViewSchema` carries the optional `replies` array on both arms, so `GET /api/draft` no longer rejects a reply-bearing draft. The browser projection moved out of `App.vue` into `projectCanonicalDraft` (`review-draft-state.ts`) and carries replies into `ReviewCommentProjection`. |
+| CR-02 | `fbfcee1` | `mutateReview`'s `revisionConflict` branch now routes `deleteComment` through `resolveDeleteConflict(latest.comments, commentId)`: replies → restore the hidden comment + `threadHasReplies` notice; no replies → one retry against the new revision; comment gone → adopt the canonical draft and drop the pending entry. Every other failed delete restores through the shared `revealLocallyHiddenComment` helper. |
+| WR-01 | `5f37bf1` | `draftStore.mutate()` detects the no-op application (`applied.draft === current`, only produced by the `addReply` dedupe branch) and returns the current canonical draft without bumping `revision` or writing the file. |
 
 ---
 
