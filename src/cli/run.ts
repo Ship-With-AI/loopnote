@@ -79,6 +79,15 @@ import {
   type ShutdownController,
   type ShutdownSignalSource,
 } from '../server/lifecycle.js';
+import {
+  AgentSessionResponseSchema,
+  type AgentSessionResponse,
+} from '../contracts/api.js';
+import {
+  writeSessionDescriptor as writeSessionDescriptorFile,
+  removeSessionDescriptor as removeSessionDescriptorFile,
+  type SessionDescriptor,
+} from '../server/session-descriptor.js';
 
 const expectedPackageName = RENAME_MAP.npmPackage;
 const semanticVersionPattern =
@@ -209,6 +218,59 @@ export interface RunCliDependencies {
   readonly setExitStatus?: (status: number) => void;
 }
 
+export type ConversationAppOptions = Readonly<{
+  readonly agentToken: string;
+  readonly conversationCapable: true;
+  readonly agentSession: () => AgentSessionResponse;
+}>;
+
+export type SessionDescriptorHandle = Readonly<{
+  remove(): Promise<void>;
+}>;
+
+export type SessionDescriptorPort = (
+  repositoryRoot: string,
+  descriptor: SessionDescriptor,
+) => Promise<SessionDescriptorHandle>;
+
+export type AttachedSessionContext = Readonly<{
+  readonly repositoryRoot: string;
+  readonly mode: AgentSessionResponse['mode'];
+  readonly conversation: boolean;
+}>;
+
+async function defaultWriteSessionDescriptor(
+  repositoryRoot: string,
+  descriptor: SessionDescriptor,
+): Promise<SessionDescriptorHandle> {
+  const path = await writeSessionDescriptorFile(repositoryRoot, descriptor);
+  let removed = false;
+  return {
+    remove: async () => {
+      if (removed) return;
+      removed = true;
+      await removeSessionDescriptorFile(path);
+    },
+  };
+}
+
+function conversationStatusFor(coordinator: AttachedCompletionCoordinator): AgentSessionResponse['status'] {
+  if (coordinator.isTerminal()) return 'ended';
+  const status = coordinator.status();
+  switch (status.kind) {
+    case 'waiting':
+      return 'active';
+    case 'finishing':
+      return 'finishing';
+    case 'completed':
+      return 'ended';
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled coordinator status: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 export interface OrdinaryActionDependencies {
   readonly isTTY?: boolean;
   readonly input?: AsyncIterable<Uint8Array>;
@@ -226,6 +288,7 @@ export interface OrdinaryActionDependencies {
   readonly openBrowser?: (url: string) => Promise<unknown>;
   readonly webRoot?: string;
   readonly revealDraftFile?: DraftRevealPort;
+  readonly writeSessionDescriptor?: SessionDescriptorPort;
   readonly output?: (message: string) => void;
   readonly stdout?: (bytes: Uint8Array) => Promise<void> | void;
   readonly signalSource?: ShutdownSignalSource;
@@ -978,10 +1041,12 @@ async function launchAttachedSession(
   dependencies: OrdinaryActionDependencies,
   support: SupportCapability | undefined,
   activeGit: AbortController,
+  session: AttachedSessionContext,
   createApp: (
     sessionToken: string,
     attachedCompletion: AttachedCompletionOptions,
     revealDraftFile: DraftRevealPort,
+    conversation: ConversationAppOptions | undefined,
   ) => Promise<SessionApp>,
 ): Promise<void> {
   const output = dependencies.output ?? console.error;
@@ -992,8 +1057,10 @@ async function launchAttachedSession(
     (async (canonicalPath: string) => {
       await open(canonicalPath);
     });
+  const writeDescriptor = dependencies.writeSessionDescriptor ?? defaultWriteSessionDescriptor;
   const coordinator = createAttachedCompletionCoordinator();
   let app: SessionApp | undefined;
+  let descriptor: SessionDescriptorHandle | undefined;
   const shutdown = createShutdownController({
     signalSource: dependencies.signalSource,
     abortActiveWork: () => {
@@ -1002,6 +1069,9 @@ async function launchAttachedSession(
     },
     closeListener: async () => {
       await app?.close();
+      const toRemove = descriptor;
+      descriptor = undefined;
+      await toRemove?.remove();
     },
     setExitStatus: dependencies.setExitStatus,
     reportError: () => {
@@ -1012,13 +1082,31 @@ async function launchAttachedSession(
   try {
     const token = randomBytes(32).toString('base64url');
     const storageScope = `agent-${randomBytes(16).toString('hex')}`;
+
+    let conversation: ConversationAppOptions | undefined;
+    let sessionId: string | undefined;
+    if (session.conversation) {
+      sessionId = `session_${randomBytes(16).toString('hex')}`;
+      const agentToken = randomBytes(32).toString('base64url');
+      const currentSessionId = sessionId;
+      conversation = {
+        agentToken,
+        conversationCapable: true,
+        agentSession: () => AgentSessionResponseSchema.parse({
+          sessionId: currentSessionId,
+          mode: session.mode,
+          status: conversationStatusFor(coordinator),
+        }),
+      };
+    }
+
     app = await createApp(token, {
       coordinator,
       storageScope,
       deliver: async (bytes) => await coordinator.runDelivery(
         async () => await stdout(bytes),
       ),
-    }, revealDraftFile);
+    }, revealDraftFile, conversation);
     await app.listen({ host: '127.0.0.1', port: 0 });
     if (shutdown.isShuttingDown) return;
 
@@ -1036,9 +1124,30 @@ async function launchAttachedSession(
       expectedHost: authority,
       expectedOrigin: `http://${authority}`,
     });
+
+    if (conversation !== undefined && sessionId !== undefined) {
+      const written = await writeDescriptor(session.repositoryRoot, {
+        schemaVersion: 1,
+        sessionId,
+        port: address.port,
+        agentToken: conversation.agentToken,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        mode: session.mode,
+      });
+      if (shutdown.isShuttingDown) {
+        await written.remove();
+      } else {
+        descriptor = written;
+      }
+    }
+
     const url = `http://${authority}/#token=${token}`;
     output(url);
     output(browserFallback);
+    if (conversation !== undefined && sessionId !== undefined) {
+      output(`${RENAME_MAP.binCommand} wait --session ${sessionId}`);
+    }
     await openBrowser(url);
 
     const result = await waitForAttachedOutcome(coordinator, dependencies.signalSource);
@@ -1057,6 +1166,7 @@ async function launchAttachedSession(
 
 async function launchExactPatchSession(
   grounded: GroundedExactPatch,
+  conversation: boolean,
   dependencies: OrdinaryActionDependencies,
   support: SupportCapability | undefined,
   activeGit: AbortController,
@@ -1065,7 +1175,8 @@ async function launchExactPatchSession(
     dependencies,
     support,
     activeGit,
-    async (sessionToken, attachedCompletion, revealDraftFile) => {
+    { repositoryRoot: grounded.repositoryRoot, mode: 'patch', conversation },
+    async (sessionToken, attachedCompletion, revealDraftFile, conversationOptions) => {
       return await (dependencies.createExactPatchSessionApp ?? createExactPatchSessionApp)(
         grounded,
         {
@@ -1074,6 +1185,7 @@ async function launchExactPatchSession(
           revealDraftFile,
           support,
           attachedCompletion,
+          ...(conversationOptions ?? {}),
           diagnostics: () => {
             (dependencies.output ?? console.error)('Exact patch review request denied.');
           },
@@ -1100,6 +1212,7 @@ function mapGitPathspecError(error: unknown): never {
 async function launchUncommittedAgentSession(
   scope: UncommittedScope,
   requestPathspecs: readonly string[],
+  conversation: boolean,
   dependencies: OrdinaryActionDependencies,
   support: SupportCapability | undefined,
   activeGit: AbortController,
@@ -1108,7 +1221,8 @@ async function launchUncommittedAgentSession(
     dependencies,
     support,
     activeGit,
-    async (sessionToken, attachedCompletion, revealDraftFile) => {
+    { repositoryRoot: scope.repositoryRoot, mode: 'uncommitted', conversation },
+    async (sessionToken, attachedCompletion, revealDraftFile, conversationOptions) => {
       return await (dependencies.createUncommittedSessionApp ?? createUncommittedSessionApp)(
         scope,
         {
@@ -1118,6 +1232,7 @@ async function launchUncommittedAgentSession(
           support,
           attachedCompletion,
           requestPathspecs,
+          ...(conversationOptions ?? {}),
           diagnostics: () => {
             (dependencies.output ?? console.error)('Uncommitted review request denied.');
           },
@@ -1129,6 +1244,7 @@ async function launchUncommittedAgentSession(
 
 async function launchStandaloneAgentSession(
   scope: UncommittedScope,
+  conversation: boolean,
   dependencies: OrdinaryActionDependencies,
   support: SupportCapability | undefined,
   activeGit: AbortController,
@@ -1137,7 +1253,8 @@ async function launchStandaloneAgentSession(
     dependencies,
     support,
     activeGit,
-    async (sessionToken, attachedCompletion, revealDraftFile) => {
+    { repositoryRoot: scope.repositoryRoot, mode: 'files', conversation },
+    async (sessionToken, attachedCompletion, revealDraftFile, conversationOptions) => {
       return await (dependencies.createStandaloneSessionApp ?? createStandaloneSessionApp)(
         scope,
         {
@@ -1146,6 +1263,7 @@ async function launchStandaloneAgentSession(
           revealDraftFile,
           support,
           attachedCompletion,
+          ...(conversationOptions ?? {}),
           diagnostics: () => {
             (dependencies.output ?? console.error)('Standalone review request denied.');
           },
@@ -1184,7 +1302,7 @@ export async function runOrdinaryAction(
         target: request.patch.target,
         signal: activeGit.signal,
       });
-      await launchExactPatchSession(grounded, dependencies, support, activeGit);
+      await launchExactPatchSession(grounded, request.conversation === true, dependencies, support, activeGit);
       return;
     }
 
@@ -1218,7 +1336,7 @@ export async function runOrdinaryAction(
         ...(baseCommitOid === undefined ? {} : { baseCommitOid }),
         ...(mergeBaseOid === undefined ? {} : { mergeBaseOid }),
       });
-      await launchUncommittedAgentSession(scope, request.uncommitted.pathspecs, dependencies, support, activeGit);
+      await launchUncommittedAgentSession(scope, request.uncommitted.pathspecs, request.conversation === true, dependencies, support, activeGit);
       return;
     }
 
@@ -1247,7 +1365,7 @@ export async function runOrdinaryAction(
         standaloneArguments: request.files.paths,
         changedFiles,
       });
-      await launchStandaloneAgentSession(scope, dependencies, support, activeGit);
+      await launchStandaloneAgentSession(scope, request.conversation === true, dependencies, support, activeGit);
       return;
     }
 
@@ -1261,13 +1379,15 @@ export async function runOrdinaryAction(
       dependencies,
       support,
       activeGit,
-      async (sessionToken, attachedCompletion, revealDraftFile) => {
+      { repositoryRoot: comparison.repositoryRoot, mode: 'revisions', conversation: request.conversation === true },
+      async (sessionToken, attachedCompletion, revealDraftFile, conversationOptions) => {
         return (dependencies.createSessionApp ?? createSessionApp)(comparison, {
           webRoot: dependencies.webRoot,
           sessionToken,
           revealDraftFile,
           attachedCompletion,
           support,
+          ...(conversationOptions ?? {}),
           diagnostics: ({ correlationId, reason }) => {
             output(`${RENAME_MAP.displayName} request denied [${correlationId}]: ${reason}.`);
           },

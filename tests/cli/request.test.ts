@@ -17,7 +17,8 @@ import { runOrdinaryAction } from '../../src/cli/run.js';
 import { AttachedCompletionCoordinator } from '../../src/server/attached-completion.js';
 import type { AttachedCompletionOptions } from '../../src/server/capabilities.js';
 import { createSessionApp as createRealSessionApp, type SessionApp } from '../../src/server/app.js';
-import type { PinnedComparison } from '../../src/contracts/comparison.js';
+import type { GroundedExactPatch, PinnedComparison } from '../../src/contracts/comparison.js';
+import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
 import { LaunchError } from '../../src/domain/errors.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
 
@@ -595,4 +596,412 @@ describe('ordinary action request ownership', () => {
       expect(setExitStatus).toHaveBeenCalledExactlyOnceWith(1);
     },
   );
+});
+
+describe('conversation wiring (D-01, D-02, D-03, D-09)', () => {
+  const comparison = {
+    repositoryRoot: '/repo',
+    objectFormat: 'sha1',
+    base: { label: 'main', oid: '1'.repeat(40) },
+    head: { label: 'feature', oid: '2'.repeat(40) },
+    mergeBaseOid: '1'.repeat(40),
+    changedFiles: [],
+    hasCommittedChanges: false,
+    range: {
+      kind: 'revisions',
+      requestedBase: 'main',
+      requestedHead: 'feature',
+      baseOid: '1'.repeat(40),
+      headOid: '2'.repeat(40),
+      pathspecs: ['src', ':!generated'],
+      reviewKey: 'f'.repeat(64),
+    },
+  } satisfies PinnedComparison;
+  const fixtures: GitFixture[] = [];
+
+  afterEach(async () => {
+    await Promise.all(fixtures.splice(0).map(async (fixture) => fixture.cleanup()));
+  });
+
+  async function makeFixture(): Promise<GitFixture> {
+    const fixture = await createGitFixture();
+    fixtures.push(fixture);
+    return fixture;
+  }
+
+  function stubApp(port: number): SessionApp {
+    return {
+      listen: vi.fn(async () => {}),
+      server: { address: () => ({ address: '127.0.0.1', port }) },
+      bindSessionSecurity: vi.fn(),
+      close: vi.fn(async () => {}),
+    } as unknown as SessionApp;
+  }
+
+  async function driveToSigint(
+    running: Promise<void>,
+    signalSource: EventEmitter,
+    isReady: () => boolean,
+  ): Promise<void> {
+    await vi.waitFor(() => {
+      expect(isReady()).toBe(true);
+    });
+    signalSource.emit('SIGINT');
+    await running;
+  }
+
+  it('revisions mode: conversation true passes agentToken, conversationCapable and agentSession; absent passes none', async () => {
+    const withSignal = new EventEmitter();
+    let withConversation: Record<string, unknown> | undefined;
+    const withRunning = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          withConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43201);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withSignal,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await driveToSigint(withRunning, withSignal, () => withConversation !== undefined);
+
+    expect(withConversation?.agentToken).toEqual(expect.any(String));
+    expect(withConversation?.conversationCapable).toBe(true);
+    expect(typeof withConversation?.agentSession).toBe('function');
+
+    const withoutSignal = new EventEmitter();
+    let withoutConversation: Record<string, unknown> | undefined;
+    const withoutRunning = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request()),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          withoutConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43202);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withoutSignal,
+      },
+    );
+    await driveToSigint(withoutRunning, withoutSignal, () => withoutConversation !== undefined);
+
+    expect(withoutConversation?.agentToken).toBeUndefined();
+    expect(withoutConversation?.conversationCapable).toBeUndefined();
+    expect(withoutConversation?.agentSession).toBeUndefined();
+  });
+
+  it('patch mode: conversation true passes agentToken, conversationCapable and agentSession; absent passes none', async () => {
+    const grounded = { repositoryRoot: '/repo' } as unknown as GroundedExactPatch;
+    const withSignal = new EventEmitter();
+    let withConversation: Record<string, unknown> | undefined;
+    const withRunning = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => ExactPatchRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'patch',
+          conversation: true,
+          patch: { content: 'diff --git a/a b/a', target: { kind: 'repository' } },
+        }),
+        createGroundedExactPatch: async () => grounded,
+        createExactPatchSessionApp: async (_grounded, options) => {
+          withConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43203);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withSignal,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await driveToSigint(withRunning, withSignal, () => withConversation !== undefined);
+
+    expect(withConversation?.agentToken).toEqual(expect.any(String));
+    expect(withConversation?.conversationCapable).toBe(true);
+    expect(typeof withConversation?.agentSession).toBe('function');
+
+    const withoutSignal = new EventEmitter();
+    let withoutConversation: Record<string, unknown> | undefined;
+    const withoutRunning = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => ExactPatchRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'patch',
+          patch: { content: 'diff --git a/a b/a', target: { kind: 'repository' } },
+        }),
+        createGroundedExactPatch: async () => grounded,
+        createExactPatchSessionApp: async (_grounded, options) => {
+          withoutConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43204);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withoutSignal,
+      },
+    );
+    await driveToSigint(withoutRunning, withoutSignal, () => withoutConversation !== undefined);
+
+    expect(withoutConversation?.agentToken).toBeUndefined();
+    expect(withoutConversation?.conversationCapable).toBeUndefined();
+    expect(withoutConversation?.agentSession).toBeUndefined();
+  });
+
+  it('uncommitted mode: conversation true passes agentToken, conversationCapable and agentSession; absent passes none', async () => {
+    const fixture = await makeFixture();
+    const withSignal = new EventEmitter();
+    let withConversation: Record<string, unknown> | undefined;
+    const withRunning = runOrdinaryAction(
+      { cwd: fixture.root },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'uncommitted',
+          conversation: true,
+          uncommitted: { source: 'unstaged' },
+        }),
+        createUncommittedSessionApp: async (_scope, options) => {
+          withConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43205);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withSignal,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await driveToSigint(withRunning, withSignal, () => withConversation !== undefined);
+
+    expect(withConversation?.agentToken).toEqual(expect.any(String));
+    expect(withConversation?.conversationCapable).toBe(true);
+    expect(typeof withConversation?.agentSession).toBe('function');
+
+    const withoutSignal = new EventEmitter();
+    let withoutConversation: Record<string, unknown> | undefined;
+    const withoutRunning = runOrdinaryAction(
+      { cwd: fixture.root },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'uncommitted',
+          uncommitted: { source: 'unstaged' },
+        }),
+        createUncommittedSessionApp: async (_scope, options) => {
+          withoutConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43206);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withoutSignal,
+      },
+    );
+    await driveToSigint(withoutRunning, withoutSignal, () => withoutConversation !== undefined);
+
+    expect(withoutConversation?.agentToken).toBeUndefined();
+    expect(withoutConversation?.conversationCapable).toBeUndefined();
+    expect(withoutConversation?.agentSession).toBeUndefined();
+  });
+
+  it('files mode: conversation true passes agentToken, conversationCapable and agentSession; absent passes none', async () => {
+    const fixture = await makeFixture();
+    const withSignal = new EventEmitter();
+    let withConversation: Record<string, unknown> | undefined;
+    const withRunning = runOrdinaryAction(
+      { cwd: fixture.root },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'files',
+          conversation: true,
+          files: { paths: ['tracked.txt'] },
+        }),
+        createStandaloneSessionApp: async (_scope, options) => {
+          withConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43207);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withSignal,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await driveToSigint(withRunning, withSignal, () => withConversation !== undefined);
+
+    expect(withConversation?.agentToken).toEqual(expect.any(String));
+    expect(withConversation?.conversationCapable).toBe(true);
+    expect(typeof withConversation?.agentSession).toBe('function');
+
+    const withoutSignal = new EventEmitter();
+    let withoutConversation: Record<string, unknown> | undefined;
+    const withoutRunning = runOrdinaryAction(
+      { cwd: fixture.root },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse({
+          kind: `${RENAME_MAP.kindPrefix}.review-request`,
+          schemaVersion: 1,
+          mode: 'files',
+          files: { paths: ['tracked.txt'] },
+        }),
+        createStandaloneSessionApp: async (_scope, options) => {
+          withoutConversation = options as unknown as Record<string, unknown>;
+          return stubApp(43208);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource: withoutSignal,
+      },
+    );
+    await driveToSigint(withoutRunning, withoutSignal, () => withoutConversation !== undefined);
+
+    expect(withoutConversation?.agentToken).toBeUndefined();
+    expect(withoutConversation?.conversationCapable).toBeUndefined();
+    expect(withoutConversation?.agentSession).toBeUndefined();
+  });
+
+  it('mints the agent token and sessionId independently from the browser token and storage scope (D-03, D-09)', async () => {
+    const signalSource = new EventEmitter();
+    let sessionToken = '';
+    let agentToken = '';
+    let storageScope = '';
+    let sessionId = '';
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          sessionToken = options.sessionToken;
+          agentToken = (options as unknown as { agentToken: string }).agentToken;
+          storageScope = options.attachedCompletion!.storageScope;
+          const agentSession = (options as unknown as { agentSession: () => { sessionId: string } }).agentSession;
+          sessionId = agentSession().sessionId;
+          return stubApp(43209);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await driveToSigint(running, signalSource, () => sessionId !== '');
+
+    expect(agentToken).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(sessionToken).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(agentToken).not.toBe(sessionToken);
+    expect(agentToken).not.toContain(sessionToken);
+    expect(sessionToken).not.toContain(agentToken);
+    expect(sessionId).toMatch(/^session_[0-9a-f]{32}$/u);
+    expect(sessionId).not.toBe(storageScope);
+    expect(sessionId).not.toBe(sessionToken);
+    expect(sessionId).not.toBe(agentToken);
+    expect(storageScope).toMatch(/^agent-[0-9a-f]{32}$/u);
+  });
+
+  it('agentSession accessor maps waiting to active and a cancelled coordinator to ended (D-13)', async () => {
+    const signalSource = new EventEmitter();
+    let agentSession: (() => { status: string }) | undefined;
+    let coordinator: AttachedCompletionCoordinator | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          agentSession = (options as unknown as { agentSession: () => { status: string } }).agentSession;
+          coordinator = options.attachedCompletion!.coordinator;
+          return stubApp(43210);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(agentSession).toBeDefined();
+    });
+    if (agentSession === undefined || coordinator === undefined) {
+      throw new Error('Expected agentSession wiring');
+    }
+
+    expect(agentSession().status).toBe('active');
+
+    const neverResolves = Promise.withResolvers<{ kind: 'completed'; revision: number }>();
+    void coordinator.finish(1, () => neverResolves.promise);
+    expect(agentSession().status).toBe('finishing');
+
+    coordinator.cancel();
+    expect(agentSession().status).toBe('ended');
+
+    signalSource.emit('SIGINT');
+    await running;
+  });
+
+  it('agentSession accessor maps a completed coordinator to ended (D-13)', async () => {
+    const signalSource = new EventEmitter();
+    let agentSession: (() => { status: string }) | undefined;
+    let coordinator: AttachedCompletionCoordinator | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          agentSession = (options as unknown as { agentSession: () => { status: string } }).agentSession;
+          coordinator = options.attachedCompletion!.coordinator;
+          return stubApp(43211);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(agentSession).toBeDefined();
+    });
+    if (agentSession === undefined || coordinator === undefined) {
+      throw new Error('Expected agentSession wiring');
+    }
+
+    await coordinator.finish(1, async () => ({ kind: 'completed' as const, revision: 1 }));
+    expect(agentSession().status).toBe('ended');
+
+    coordinator.markResponseSettled();
+    await running;
+  });
 });
