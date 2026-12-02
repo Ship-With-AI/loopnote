@@ -66,6 +66,7 @@ export const ExactPatchRequestSchema = z
     kind: z.literal(`${RENAME_MAP.kindPrefix}.review-request`),
     schemaVersion: z.literal(1),
     mode: z.literal('patch'),
+    conversation: z.boolean().optional(),
     patch: z
       .strictObject({
         content: ExactPatchContentSchema,
@@ -80,6 +81,7 @@ const RevisionRequestSchema = z
     kind: z.literal(`${RENAME_MAP.kindPrefix}.review-request`),
     schemaVersion: z.literal(1),
     mode: z.literal('revisions'),
+    conversation: z.boolean().optional(),
     revisions: RevisionRangeSchema,
   })
   .readonly();
@@ -112,6 +114,7 @@ const UncommittedRequestSchema = z
     kind: z.literal(`${RENAME_MAP.kindPrefix}.review-request`),
     schemaVersion: z.literal(1),
     mode: z.literal('uncommitted'),
+    conversation: z.boolean().optional(),
     uncommitted: UncommittedRequestScopeSchema,
   })
   .readonly();
@@ -131,6 +134,7 @@ const FilesRequestSchema = z
     kind: z.literal(`${RENAME_MAP.kindPrefix}.review-request`),
     schemaVersion: z.literal(1),
     mode: z.literal('files'),
+    conversation: z.boolean().optional(),
     files: FilesRequestScopeSchema,
   })
   .readonly();

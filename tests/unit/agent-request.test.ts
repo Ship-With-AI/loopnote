@@ -117,6 +117,89 @@ describe('AgentReviewRequestSchema - existing modes unchanged', () => {
   });
 });
 
+describe('AgentReviewRequestSchema - conversation opt-in (D-01)', () => {
+  const fixtureByMode = {
+    revisions: { revisions: { base: 'main', head: 'feature' } },
+    patch: { patch: { content: 'diff --git a b', target: { kind: 'repository' } } },
+    uncommitted: { uncommitted: { source: 'worktree', base: 'main' } },
+    files: { files: { paths: ['src/a.ts'] } },
+  } as const;
+
+  test.each(Object.keys(fixtureByMode) as (keyof typeof fixtureByMode)[])(
+    'mode "%s" accepts conversation: true and exposes it',
+    (mode) => {
+      const result = AgentReviewRequestSchema.safeParse({
+        kind: `${RENAME_MAP.kindPrefix}.review-request`,
+        schemaVersion: 1,
+        mode,
+        conversation: true,
+        ...fixtureByMode[mode],
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.conversation).toBe(true);
+      }
+    },
+  );
+
+  test('conversation: false parses successfully and exposes false', () => {
+    const result = AgentReviewRequestSchema.safeParse({
+      kind: `${RENAME_MAP.kindPrefix}.review-request`,
+      schemaVersion: 1,
+      mode: 'revisions',
+      conversation: false,
+      revisions: { base: 'main', head: 'feature' },
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.conversation).toBe(false);
+    }
+  });
+
+  test('a request that omits conversation parses with no conversation key at all', () => {
+    const result = AgentReviewRequestSchema.safeParse({
+      kind: `${RENAME_MAP.kindPrefix}.review-request`,
+      schemaVersion: 1,
+      mode: 'revisions',
+      revisions: { base: 'main', head: 'feature' },
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect('conversation' in result.data).toBe(false);
+    }
+  });
+
+  test.each([['string', 'true'], ['number', 1]])(
+    'rejects a %s conversation value',
+    (_label, value) => {
+      const result = AgentReviewRequestSchema.safeParse({
+        kind: `${RENAME_MAP.kindPrefix}.review-request`,
+        schemaVersion: 1,
+        mode: 'revisions',
+        conversation: value,
+        revisions: { base: 'main', head: 'feature' },
+      });
+
+      expect(result.success).toBe(false);
+    },
+  );
+
+  test('schemaVersion remains the literal 1; schemaVersion 2 is still rejected', () => {
+    const result = AgentReviewRequestSchema.safeParse({
+      kind: `${RENAME_MAP.kindPrefix}.review-request`,
+      schemaVersion: 2,
+      mode: 'revisions',
+      conversation: true,
+      revisions: { base: 'main', head: 'feature' },
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+
 describe('GitArgumentSchema export', () => {
   test('is exported and bounds pathspec-shaped strings', () => {
     expect(GitArgumentSchema.safeParse('src/a.ts').success).toBe(true);
