@@ -179,6 +179,7 @@ export type CapabilityRegistryOptions = Readonly<{
   readonly support?: SupportCapability;
   readonly uncommittedRecoveryCandidate?: Readonly<{ readonly path: string }>;
   readonly requestPathspecs?: readonly string[];
+  readonly conversationCapable?: true;
 }>;
 
 export type AttachedCompletionOptions = Readonly<{
@@ -223,6 +224,7 @@ export type CapabilityRegistry = Readonly<{
   readonly inspectLoopnoteIgnore: () => Promise<LoopnoteIgnoreStatus>;
   readonly appendLoopnoteIgnoreRule: () => Promise<AppendLoopnoteIgnoreResult>;
   readonly support?: SupportCapability;
+  readonly conversationCapable?: true;
 }>;
 
 export function createSupportCapability(store: SupportStore, client: HostedSupportClient): SupportCapability {
@@ -554,6 +556,7 @@ export function createCapabilityRegistry(
     draftStore,
     selectorDriftObserver,
     support: options.support,
+    conversationCapable: options.conversationCapable,
     async revealDraftFile() {
       if (options.revealDraftFile === undefined) {
         throw new Error('Draft reveal adapter is unavailable.');
@@ -850,6 +853,7 @@ export async function createExactPatchCapabilityRegistry(
     onAnchorAdd: options.onAnchorAdd,
     draftStore,
     support: options.support,
+    conversationCapable: options.conversationCapable,
     patchStatus: async () => {
       const status = await snapshot.observe();
       return PatchStatusResponseSchema.parse(
@@ -1206,6 +1210,7 @@ export async function createUncommittedCapabilityRegistry(
     onAnchorAdd: options.onAnchorAdd,
     draftStore,
     support: options.support,
+    conversationCapable: options.conversationCapable,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];
@@ -1573,6 +1578,7 @@ export async function createStandaloneCapabilityRegistry(
     onAnchorAdd: options.onAnchorAdd,
     draftStore,
     support: options.support,
+    conversationCapable: options.conversationCapable,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];

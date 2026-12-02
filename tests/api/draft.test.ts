@@ -80,6 +80,7 @@ function buildApp(
   missingHead = false,
   reviewRange?: ReviewRange,
   storageScope?: string,
+  conversationCapable?: true,
 ) {
   const app = createSessionApp(comparison(root, baseOid, headOid, reviewRange), {
     sessionToken: token,
@@ -106,6 +107,7 @@ function buildApp(
             deliver: async () => true,
           },
         }),
+    ...(conversationCapable === undefined ? {} : { conversationCapable }),
   });
   apps.add(app);
   app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
@@ -116,6 +118,16 @@ async function root(): Promise<string> {
   const value = await mkdtemp(join(tmpdir(), `${RENAME_MAP.slug}-draft-`));
   roots.push(value);
   return value;
+}
+
+function addedCommentId(response: { json(): unknown }): string {
+  const body = response.json() as { draft: { comments: Array<{ id: string }> } };
+  return body.draft.comments[0]!.id;
+}
+
+function replyCountOf(response: { json(): unknown }): number {
+  const body = response.json() as { draft: { comments: Array<{ replies: readonly unknown[] }> } };
+  return body.draft.comments[0]!.replies.length;
 }
 
 afterEach(async () => {
@@ -330,5 +342,100 @@ describe('comparison-local draft routes', () => {
     const invalid = await app.inject({ method: 'POST', url: '/api/draft/mutations', headers, payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'do not overwrite' } });
     expect(invalid.statusCode).toBe(409);
     expect(await readFile(file, 'utf8')).toBe('{ invalid json');
+  });
+
+  test('rejects addReply without the conversationCapable capability', async () => {
+    const app = buildApp(await root());
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Needs a conversation.' },
+    });
+    const commentId = addedCommentId(added);
+
+    const reply = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: {
+        type: 'addReply',
+        expectedRevision: 1,
+        commentId,
+        replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        body: 'Agent answer',
+      },
+    });
+    expect(reply.statusCode).toBe(403);
+    expect(reply.json()).toEqual({ kind: 'conversationUnavailable' });
+  });
+
+  test('accepts addReply when conversationCapable, always assigning the developer author server-side, and is idempotent on retry', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Conversation-ready comment.' },
+    });
+    const commentId = addedCommentId(added);
+
+    const payload = {
+      type: 'addReply' as const,
+      expectedRevision: 1,
+      commentId,
+      replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      body: 'Agent answer',
+    };
+    const spoofed = await app.inject({ method: 'POST', url: '/api/draft/mutations', headers, payload: { ...payload, author: 'agent' } });
+    expect(spoofed.statusCode).toBe(400);
+
+    const first = await app.inject({ method: 'POST', url: '/api/draft/mutations', headers, payload });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({
+      kind: 'accepted',
+      draft: { comments: [{ replies: [{ author: 'developer', body: 'Agent answer' }] }] },
+    });
+
+    const retry = await app.inject({ method: 'POST', url: '/api/draft/mutations', headers, payload: { ...payload, expectedRevision: 2 } });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json()).toMatchObject({ kind: 'accepted', draft: { comments: [{ replies: [{ body: 'Agent answer' }] }] } });
+    expect(replyCountOf(retry)).toBe(1);
+  });
+
+  test('refuses editComment and deleteComment on a thread with a reply', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Has a reply soon.' },
+    });
+    const commentId = addedCommentId(added);
+    const replied = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addReply', expectedRevision: 1, commentId, replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', body: 'Reply' },
+    });
+    expect(replied.statusCode).toBe(200);
+
+    const edited = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'editComment', expectedRevision: 2, commentId, body: 'Should be refused' },
+    });
+    expect(edited.statusCode).toBe(409);
+    expect(edited.json()).toEqual({ kind: 'threadHasReplies' });
+
+    const deleted = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: 2, commentId },
+    });
+    expect(deleted.statusCode).toBe(409);
+    expect(deleted.json()).toEqual({ kind: 'threadHasReplies' });
   });
 });

@@ -5,6 +5,7 @@ import {
   AppendLoopnoteIgnoreResultSchema,
   LoopnoteIgnoreStatusSchema,
   DraftLoadResponseSchema,
+  DraftMutationFailureSchema,
   DraftMutationRequestSchema,
   DraftMutationResultSchema,
   DraftRecoveryRequestSchema,
@@ -119,6 +120,8 @@ function mutationResponse(
       return reply.code(acceptedStatus).send(response);
     case 'revisionConflict':
     case 'illegalTransition':
+    case 'threadHasReplies':
+    case 'replyLimitExceeded':
     case 'readOnly':
       return reply.code(409).send(response);
     case 'invalidTarget':
@@ -401,6 +404,7 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
 
       const { expectedRevision } = requestMutation.data;
       let mutation: DraftStoreMutation;
+      let replyAuthor: 'developer' | undefined;
       if (requestMutation.data.type === 'addComment') {
         const content = await capabilities.readContent(requestMutation.data.fileId);
         const selectedSide = content?.[requestMutation.data.side];
@@ -442,12 +446,23 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
         if (capabilities.onAnchorAdd !== undefined) {
           return reply.code(201).send({ kind: 'accepted' });
         }
+      } else if (requestMutation.data.type === 'addReply') {
+        if (capabilities.conversationCapable !== true) {
+          return reply.code(403).send(DraftMutationFailureSchema.parse({ kind: 'conversationUnavailable' }));
+        }
+        const { expectedRevision: _expectedRevision, ...operation } = requestMutation.data;
+        mutation = operation;
+        replyAuthor = 'developer';
       } else {
         const { expectedRevision: _expectedRevision, ...operation } = requestMutation.data;
         mutation = operation;
       }
 
-      const result = await capabilities.draftStore.mutate({ expectedRevision, mutation });
+      const result = await capabilities.draftStore.mutate({
+        expectedRevision,
+        mutation,
+        ...(replyAuthor === undefined ? {} : { replyAuthor }),
+      });
       return mutationResponse(reply, result, requestMutation.data.type === 'addComment' ? 201 : 200);
     },
   );
