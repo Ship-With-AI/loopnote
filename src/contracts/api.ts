@@ -522,6 +522,16 @@ export const PatchStatusResponseSchema = z
   ])
   .readonly();
 
+export const AgentSessionResponseSchema = z
+  .strictObject({
+    sessionId: z.string().min(1),
+    mode: z.enum(['revisions', 'patch', 'uncommitted', 'files']),
+    status: z.enum(['active', 'finishing', 'ended']),
+  })
+  .readonly();
+
+export type AgentSessionResponse = z.infer<typeof AgentSessionResponseSchema>;
+
 const ExportReceiptDirectoryPattern = new RegExp(
   `^\\${RENAME_MAP.repoStateDir}exports/((?:(?:[0-9a-f]{40}|[0-9a-f]{64})\\.\\.(?:[0-9a-f]{40}|[0-9a-f]{64}))|(?:[0-9a-f]{64}|agent-[0-9a-f]{32}))/review\\.(?:json|md)$`,
   'u',

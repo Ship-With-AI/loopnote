@@ -27,6 +27,7 @@ import type {
   AttachedCompletionStatus,
   FinishReviewResult,
   UncommittedDraftRecoveryResult,
+  AgentSessionResponse,
 } from '../contracts/api.js';
 import { AttachedCompletionCoordinator } from './attached-completion.js';
 import {
@@ -180,6 +181,7 @@ export type CapabilityRegistryOptions = Readonly<{
   readonly uncommittedRecoveryCandidate?: Readonly<{ readonly path: string }>;
   readonly requestPathspecs?: readonly string[];
   readonly conversationCapable?: true;
+  readonly agentSession?: () => AgentSessionResponse;
 }>;
 
 export type AttachedCompletionOptions = Readonly<{
@@ -225,6 +227,7 @@ export type CapabilityRegistry = Readonly<{
   readonly appendLoopnoteIgnoreRule: () => Promise<AppendLoopnoteIgnoreResult>;
   readonly support?: SupportCapability;
   readonly conversationCapable?: true;
+  readonly agentSession?: () => AgentSessionResponse;
 }>;
 
 export function createSupportCapability(store: SupportStore, client: HostedSupportClient): SupportCapability {
@@ -557,6 +560,7 @@ export function createCapabilityRegistry(
     selectorDriftObserver,
     support: options.support,
     conversationCapable: options.conversationCapable,
+    agentSession: options.agentSession,
     async revealDraftFile() {
       if (options.revealDraftFile === undefined) {
         throw new Error('Draft reveal adapter is unavailable.');
@@ -854,6 +858,7 @@ export async function createExactPatchCapabilityRegistry(
     draftStore,
     support: options.support,
     conversationCapable: options.conversationCapable,
+    agentSession: options.agentSession,
     patchStatus: async () => {
       const status = await snapshot.observe();
       return PatchStatusResponseSchema.parse(
@@ -1211,6 +1216,7 @@ export async function createUncommittedCapabilityRegistry(
     draftStore,
     support: options.support,
     conversationCapable: options.conversationCapable,
+    agentSession: options.agentSession,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];
@@ -1579,6 +1585,7 @@ export async function createStandaloneCapabilityRegistry(
     draftStore,
     support: options.support,
     conversationCapable: options.conversationCapable,
+    agentSession: options.agentSession,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];

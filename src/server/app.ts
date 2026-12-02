@@ -35,6 +35,7 @@ import { RENAME_MAP } from '../domain/product-identity.js';
 
 export interface CreateSessionAppOptions extends CapabilityRegistryOptions {
   readonly sessionToken: string;
+  readonly agentToken?: string;
   readonly webRoot?: string;
   readonly diagnostics?: (diagnostic: SecurityDiagnostic) => void;
   readonly support?: SupportCapability;

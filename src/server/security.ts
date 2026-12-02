@@ -44,6 +44,7 @@ export type SessionSecurityBinding = Readonly<{
 
 export type SessionSecurityOptions = Readonly<{
   sessionToken: string;
+  agentToken?: string;
   diagnostics?: (diagnostic: SecurityDiagnostic) => void;
 }>;
 
@@ -64,6 +65,12 @@ function isApiRequest(request: FastifyRequest): boolean {
 // literal <img src> tag, which structurally cannot attach an Authorization header. This
 // matches only the image content route so no other /api/* path accepts a query-string token.
 const IMAGE_ROUTE_PATTERN = /^\/api\/files\/[^/?]+\/image(?:\?.*)?$/u;
+
+// /api/agent/* is a second, independent capability credential (D-03): agent paths are
+// checked against the narrow agent token and nothing else, every other path is checked
+// against the browser token and nothing else. Together with the browser-token check below
+// this makes the classifier total over /api/* — no request is checked twice, none skipped.
+const AGENT_ROUTE_PATTERN = /^\/api\/agent(?:\/[^?]*)?(?:\?.*)?$/u;
 
 function tokenMatches(candidate: string | undefined, expectedToken: Buffer): boolean {
   if (candidate === undefined) {
@@ -96,6 +103,7 @@ export function registerSessionSecurity(
   options: SessionSecurityOptions,
 ): SessionSecurityBinding {
   const expectedToken = Buffer.from(options.sessionToken, 'utf8');
+  const expectedAgentToken = options.agentToken === undefined ? undefined : Buffer.from(options.agentToken, 'utf8');
   let target: SessionSecurityTarget | undefined;
 
   function diagnose(reason: string): void {
@@ -129,8 +137,11 @@ export function registerSessionSecurity(
       return;
     }
 
-    const authorized = hasBearerToken(request, expectedToken)
-      || (IMAGE_ROUTE_PATTERN.test(request.url) && hasImageRouteQueryToken(request, expectedToken));
+    const isAgentRoute = AGENT_ROUTE_PATTERN.test(request.url);
+    const authorized = isAgentRoute
+      ? expectedAgentToken !== undefined && hasBearerToken(request, expectedAgentToken)
+      : hasBearerToken(request, expectedToken)
+        || (IMAGE_ROUTE_PATTERN.test(request.url) && hasImageRouteQueryToken(request, expectedToken));
     if (isApiRequest(request) && !authorized) {
       deny(reply, 401, 'token-mismatch');
       return;

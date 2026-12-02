@@ -30,6 +30,10 @@ export class AttachedCompletionCoordinator {
   markResponseSettled(): void {
     if (this.#status.kind === 'completed') this.#resolveResponseSettled();
   }
+
+  isTerminal(): boolean {
+    return this.#terminal !== undefined;
+  }
   cancel(): void {
     if (this.#status.kind === 'completed' || this.#terminal !== undefined) return;
     const result = FinishReviewResultSchema.parse({ kind: 'deliveryFailed' });

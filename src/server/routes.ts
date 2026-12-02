@@ -15,6 +15,7 @@ import {
   ExportReviewRequestSchema,
   ExportReviewResultSchema,
   PatchStatusResponseSchema,
+  AgentSessionResponseSchema,
   SelectorDriftResponseSchema,
   OpaqueFileIdSchema,
   AttachedCompletionStatusSchema,
@@ -138,6 +139,24 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
     { schema: { querystring: EMPTY_QUERY_SCHEMA } },
     async () => await capabilities.session(),
   );
+
+  if (capabilities.agentSession !== undefined) {
+    app.get<{ Querystring: Record<string, never> }>(
+      '/api/agent/session',
+      { schema: { querystring: EMPTY_QUERY_SCHEMA } },
+      async (request, reply) => {
+        if (
+          Object.keys(request.query).length !== 0
+          || request.body !== undefined
+          || request.headers['content-length'] !== undefined
+          || request.headers['content-type'] !== undefined
+        ) {
+          return unavailable(reply, 400);
+        }
+        return AgentSessionResponseSchema.parse(capabilities.agentSession!());
+      },
+    );
+  }
 
   if (capabilities.support !== undefined) {
     app.get<{ Querystring: Record<string, never> }>('/api/support/status', { schema: { querystring: EMPTY_QUERY_SCHEMA } }, async (request, reply) => {
