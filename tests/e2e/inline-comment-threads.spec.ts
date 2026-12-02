@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -592,6 +593,68 @@ test('packaged inline comment threads: a threadHasReplies delete refusal restore
     );
 
     await page.close();
+  } finally {
+    await stopGeneratedCli(running);
+    await fixture.cleanup();
+  }
+});
+
+test('packaged inline comment threads: a real concurrent revision bump during the Undo window still commits the delete (standalone single-pane session)', async ({ browser }) => {
+  // Regression for CR-02 (26-REVIEW.md): the delayed delete always carries the revision
+  // the tab observed before the 5s Undo window opened, so any concurrent mutation makes
+  // the server answer `revisionConflict`. The client used to park in the conflict state
+  // without ever clearing `locallyHiddenCommentIds`, so the comment looked deleted but
+  // was still on disk — and came back on the next reload. No response is intercepted
+  // here: the competing mutation is a second real browser against the same server.
+  const fixture = await createGitFixture();
+  await fixture.write('src/notes.ts', [
+    'export const noteOne = 1;',
+    'export const noteTwo = 2;',
+    '',
+  ].join('\n'));
+  const running = startGeneratedStandaloneCli(fixture, ['src/notes.ts']);
+  try {
+    const url = await waitForLoopbackUrl(running);
+    const deleting = await browser.newPage();
+    await deleting.setViewportSize({ width: 1440, height: 900 });
+    await openGeneratedStandaloneReview(deleting, url, 1);
+
+    await activateSinglePaneLine(deleting, 'head', 'export const noteOne = 1;', 1);
+    const commentId = await addComment(deleting, 'Deleted while another tab writes.');
+
+    const competing = await browser.newPage();
+    await competing.setViewportSize({ width: 1440, height: 900 });
+    await openGeneratedStandaloneReview(competing, url, 1);
+    await activateSinglePaneLine(competing, 'head', 'export const noteTwo = 2;', 2);
+    const competingComposer = competing.locator('.monaco-anchor-zone--composer textarea');
+    await expect(competingComposer).toHaveCount(1);
+    await competingComposer.fill('Written from the other tab.');
+
+    const thread = threadLocator(deleting, commentId);
+    await thread.getByRole('button', { name: 'Delete thread' }).click();
+    await expect(thread).toHaveCount(0);
+
+    // Lands inside the 5s window, so the delayed delete carries a stale revision.
+    const competingAdded = competing.waitForResponse((response) => response.url().includes('/api/draft/mutations'));
+    await competing.locator('.monaco-anchor-zone--composer button').filter({ hasText: 'Add comment' }).click();
+    expect((await competingAdded).status()).toBe(201);
+
+    await deleting.waitForTimeout(6_000);
+    await expect(thread).toHaveCount(0);
+
+    // The canonical draft is the proof: before the fix the conflict parked the tab and
+    // the comment survived on disk while the UI kept it hidden forever.
+    const draftDirectory = join(fixture.root, RENAME_MAP.repoStateDir.replace(/\/$/, ''), 'drafts');
+    await expect.poll(() => readdirSync(draftDirectory)
+      .filter((name) => name.endsWith('.json'))
+      .flatMap((name) => {
+        const draft: { comments: readonly { id: string; body: string }[] } = JSON.parse(readFileSync(join(draftDirectory, name), 'utf8'));
+        return draft.comments.map((entry) => `${entry.id === commentId ? 'DELETED-THREAD' : 'other'}:${entry.body}`);
+      }),
+    ).toEqual(['other:Written from the other tab.']);
+
+    await competing.close();
+    await deleting.close();
   } finally {
     await stopGeneratedCli(running);
     await fixture.cleanup();

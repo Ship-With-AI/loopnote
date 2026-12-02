@@ -54,6 +54,25 @@ export function projectCanonicalDraft(draft: ServerCanonicalDraft): ReviewCanoni
   };
 }
 
+export type DeleteConflictResolution = 'threadHasReplies' | 'retryDelete' | 'alreadyDeleted';
+
+/**
+ * Decides how a `deleteComment` revision conflict must be recovered (D-11).
+ *
+ * The delayed delete behind the 5s Undo window always carries the revision the tab
+ * observed before the window opened, so a reply that lands during the window makes
+ * the server answer `revisionConflict` — not `threadHasReplies`. The canonical draft
+ * returned with that conflict is what distinguishes the three outcomes.
+ */
+export function resolveDeleteConflict(
+  latestComments: readonly Readonly<{ id: string; replies?: readonly unknown[] }>[],
+  commentId: string,
+): DeleteConflictResolution {
+  const target = latestComments.find((comment) => comment.id === commentId);
+  if (target === undefined) return 'alreadyDeleted';
+  return (target.replies?.length ?? 0) > 0 ? 'threadHasReplies' : 'retryDelete';
+}
+
 export type ReviewPendingOperation = 'summary' | 'comment' | 'add' | 'delete' | 'resolve' | 'reopen' | 'reply';
 
 export type ReviewExportState = Readonly<{

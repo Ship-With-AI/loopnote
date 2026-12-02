@@ -6,6 +6,7 @@ import {
   createReviewDraftState,
   projectCanonicalDraft,
   projectCommentGroups,
+  resolveDeleteConflict,
   type ReviewCommentProjection,
 } from '../../src/web/model/review-draft-state.js';
 
@@ -144,5 +145,21 @@ describe('browser projection of a draft that carries replies', () => {
     if (parsed.kind !== 'current') throw new Error('Expected the current draft.');
 
     expect('replies' in projectCanonicalDraft(parsed.draft).comments[0]!).toBe(false);
+  });
+
+  test('routes a deleteComment revision conflict by what the canonical draft now holds', () => {
+    const parsed = DraftLoadResponseSchema.parse(replyBearingLoad);
+    if (parsed.kind !== 'current') throw new Error('Expected the current draft.');
+    const comments = projectCanonicalDraft(parsed.draft).comments;
+
+    expect(resolveDeleteConflict(comments, 'comment_00000000-0000-4000-8000-000000000001')).toBe('threadHasReplies');
+    expect(resolveDeleteConflict(
+      comments.map((entry) => ({ ...entry, replies: [] })),
+      'comment_00000000-0000-4000-8000-000000000002',
+    )).toBe('alreadyDeleted');
+    expect(resolveDeleteConflict(
+      comments.map((entry) => ({ ...entry, replies: [] })),
+      'comment_00000000-0000-4000-8000-000000000001',
+    )).toBe('retryDelete');
   });
 });

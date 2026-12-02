@@ -44,6 +44,7 @@ import type { WorkspaceComment, WorkspaceState } from './model/workspace-state.j
 import {
   createReviewDraftState,
   projectCanonicalDraft,
+  resolveDeleteConflict,
   reviewPrimarySurface,
   type AttachedLifecycle,
   type ReadOnlyDraftLoad,
@@ -434,15 +435,20 @@ function commitPendingDelete(commentId: string): void {
   mutateReview({ type: 'deleteComment', expectedRevision: reviewDraft.value?.canonical.revision ?? 0, commentId });
 }
 
+function revealLocallyHiddenComment(commentId: string): void {
+  if (!locallyHiddenCommentIds.value.has(commentId)) return;
+  const next = new Set(locallyHiddenCommentIds.value);
+  next.delete(commentId);
+  locallyHiddenCommentIds.value = next;
+}
+
 function undoPendingDelete(commentId: string): void {
   const pending = pendingDeletes.get(commentId);
   if (pending !== undefined) {
     clearTimeout(pending.timeoutId);
     pendingDeletes.delete(commentId);
   }
-  const next = new Set(locallyHiddenCommentIds.value);
-  next.delete(commentId);
-  locallyHiddenCommentIds.value = next;
+  revealLocallyHiddenComment(commentId);
   pendingUndos.value = pendingUndos.value.filter((entry) => entry.commentId !== commentId);
   announce(`Comment restored. ${openCommentCount.value} open, ${workspaceComments.value.length - openCommentCount.value} resolved.`);
 }
@@ -459,10 +465,8 @@ function flushPendingDeletesWhenHidden(): void {
 }
 
 watch(reviewFailure, (failure) => {
-  if (failure?.operation === 'delete' && failure.commentId !== undefined && locallyHiddenCommentIds.value.has(failure.commentId)) {
-    const next = new Set(locallyHiddenCommentIds.value);
-    next.delete(failure.commentId);
-    locallyHiddenCommentIds.value = next;
+  if (failure?.operation === 'delete' && failure.commentId !== undefined) {
+    revealLocallyHiddenComment(failure.commentId);
   }
 });
 const isAttachedSession = computed(() => session.value?.attached?.kind === 'agent-review');
@@ -781,7 +785,18 @@ function mutationFailure(request: DraftMutationRequest): ReviewFailure {
   };
 }
 
-function mutateReview(request: DraftMutationRequest, successfulBuffer?: 'summary' | string): void {
+const THREAD_HAS_REPLIES_NOTICE = 'Comment has a reply from the agent and cannot be deleted. Resolve the thread instead.';
+
+function announceCommentCounts(draft: CanonicalReviewDraft, prefix: string): void {
+  const open = draft.comments.filter((comment) => comment.state === 'open').length;
+  announce(`${prefix} ${open} open, ${draft.comments.length - open} resolved.`);
+}
+
+function mutateReview(
+  request: DraftMutationRequest,
+  successfulBuffer?: 'summary' | string,
+  deleteRetryAvailable = true,
+): void {
   if (attachedMutationLocked.value || reviewState === undefined || sessionClient === undefined || !reviewState.start(mutationOperation(request))) return;
   reviewFailure.value = null;
   refreshReviewSnapshot();
@@ -809,6 +824,28 @@ function mutateReview(request: DraftMutationRequest, successfulBuffer?: 'summary
       return;
     }
     if (result.kind === 'revisionConflict') {
+      // A delayed delete always carries the revision this tab observed before the 5s
+      // Undo window opened, so the realistic "a reply landed during the window" race
+      // (D-11) surfaces here, not as `threadHasReplies`. The canonical draft shipped
+      // with the conflict decides the recovery; the comment must never stay hidden.
+      if (request.type === 'deleteComment') {
+        const resolution = resolveDeleteConflict(result.latest.comments, request.commentId);
+        if (resolution === 'alreadyDeleted') {
+          revealLocallyHiddenComment(request.commentId);
+          reviewFailure.value = null;
+          acceptReviewDraft(result.latest);
+          announceCommentCounts(result.latest, 'Comment deleted.');
+          return;
+        }
+        if (resolution === 'retryDelete' && deleteRetryAvailable) {
+          reviewState?.fail();
+          refreshReviewSnapshot();
+          mutateReview({ ...request, expectedRevision: result.actualRevision }, successfulBuffer, false);
+          return;
+        }
+        revealLocallyHiddenComment(request.commentId);
+        if (resolution === 'threadHasReplies') announce(THREAD_HAS_REPLIES_NOTICE);
+      }
       reviewFailure.value = null;
       latestConflictDraft = result.latest;
       reviewState?.conflict(projectCanonicalDraft(result.latest), request.expectedRevision);
@@ -816,12 +853,10 @@ function mutateReview(request: DraftMutationRequest, successfulBuffer?: 'summary
       return;
     }
     if (result.kind === 'threadHasReplies' && request.type === 'deleteComment') {
-      const next = new Set(locallyHiddenCommentIds.value);
-      next.delete(request.commentId);
-      locallyHiddenCommentIds.value = next;
+      revealLocallyHiddenComment(request.commentId);
       reviewState?.fail();
       refreshReviewSnapshot();
-      announce('Comment has a reply from the agent and cannot be deleted. Resolve the thread instead.');
+      announce(THREAD_HAS_REPLIES_NOTICE);
       return;
     }
     reviewFailure.value = mutationFailure(request);

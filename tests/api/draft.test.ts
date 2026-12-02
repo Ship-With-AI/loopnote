@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { DraftLoadResponseSchema } from '../../src/contracts/api.js';
+import { DraftLoadResponseSchema, DraftMutationResultSchema } from '../../src/contracts/api.js';
 import type { PinnedComparison } from '../../src/contracts/comparison.js';
 import { comparisonKey, rangeReviewKey } from '../../src/domain/comparison-key.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
 import { createSessionApp } from '../../src/server/app.js';
 import { createAttachedCompletionCoordinator } from '../../src/server/attached-completion.js';
+import { resolveDeleteConflict } from '../../src/web/model/review-draft-state.js';
 
 const token = 'a'.repeat(43);
 const host = '127.0.0.1:43129';
@@ -475,5 +476,109 @@ describe('comparison-local draft routes', () => {
       },
     });
     expect(DraftLoadResponseSchema.parse(reloaded.json())).toMatchObject({ kind: 'current' });
+  });
+
+  test('a reply landing inside the Undo window makes the delayed delete a revision conflict the browser recovers from', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Deleted while the agent answers.' },
+    });
+    const commentId = addedCommentId(added);
+    // The browser observed revision 1 when the reviewer pressed Delete; the 5s Undo
+    // window is still open and nothing re-reads the draft during it (D-11).
+    const observedRevision = 1;
+
+    const replied = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addReply', expectedRevision: observedRevision, commentId, replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', body: 'Agent answer mid-window' },
+    });
+    expect(replied.statusCode).toBe(200);
+
+    const delayedDelete = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: observedRevision, commentId },
+    });
+    expect(delayedDelete.statusCode).toBe(409);
+    const conflict = DraftMutationResultSchema.parse(delayedDelete.json());
+    expect(conflict.kind).toBe('revisionConflict');
+    if (conflict.kind !== 'revisionConflict') throw new Error('Expected a revision conflict.');
+    expect(conflict.actualRevision).toBe(2);
+    expect(resolveDeleteConflict(conflict.latest.comments, commentId)).toBe('threadHasReplies');
+  });
+
+  test('an unrelated revision bump inside the Undo window resolves to a delete retry that succeeds', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Deleted while the summary changes.' },
+    });
+    const commentId = addedCommentId(added);
+    const observedRevision = 1;
+
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'setSummary', expectedRevision: observedRevision, markdown: '# Another actor wrote this' },
+    })).statusCode).toBe(200);
+
+    const delayedDelete = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: observedRevision, commentId },
+    });
+    expect(delayedDelete.statusCode).toBe(409);
+    const conflict = DraftMutationResultSchema.parse(delayedDelete.json());
+    if (conflict.kind !== 'revisionConflict') throw new Error('Expected a revision conflict.');
+    expect(resolveDeleteConflict(conflict.latest.comments, commentId)).toBe('retryDelete');
+
+    const retried = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: conflict.actualRevision, commentId },
+    });
+    expect(retried.statusCode).toBe(200);
+    expect(retried.json()).toMatchObject({ kind: 'accepted', draft: { comments: [] } });
+  });
+
+  test('a comment another actor already deleted resolves to the already-deleted recovery', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Deleted twice.' },
+    });
+    const commentId = addedCommentId(added);
+    const observedRevision = 1;
+
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: observedRevision, commentId },
+    })).statusCode).toBe(200);
+
+    const delayedDelete = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'deleteComment', expectedRevision: observedRevision, commentId },
+    });
+    expect(delayedDelete.statusCode).toBe(409);
+    const conflict = DraftMutationResultSchema.parse(delayedDelete.json());
+    if (conflict.kind !== 'revisionConflict') throw new Error('Expected a revision conflict.');
+    expect(resolveDeleteConflict(conflict.latest.comments, commentId)).toBe('alreadyDeleted');
   });
 });
