@@ -17,6 +17,7 @@ import { runOrdinaryAction } from '../../src/cli/run.js';
 import { AttachedCompletionCoordinator } from '../../src/server/attached-completion.js';
 import type { AttachedCompletionOptions } from '../../src/server/capabilities.js';
 import { createSessionApp as createRealSessionApp, type SessionApp } from '../../src/server/app.js';
+import { SessionDescriptorError } from '../../src/server/session-descriptor.js';
 import type { GroundedExactPatch, PinnedComparison } from '../../src/contracts/comparison.js';
 import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
 import { LaunchError } from '../../src/domain/errors.js';
@@ -1207,6 +1208,40 @@ describe('descriptor lifecycle (D-06, D-08)', () => {
     await running;
 
     expect(removed).toBe(true);
+  });
+
+  it('fails closed when the descriptor write is refused — exit 1, no URL and no browser launch', async () => {
+    const stderr: string[] = [];
+    const stdout: Uint8Array[] = [];
+    const setExitStatus = vi.fn();
+    let opened = false;
+
+    await runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: () => stubApp(43307),
+        openBrowser: async () => {
+          opened = true;
+        },
+        output: (message) => stderr.push(message),
+        stdout: (value) => {
+          stdout.push(value);
+        },
+        setExitStatus,
+        writeSessionDescriptor: async () => {
+          throw new SessionDescriptorError('Session descriptor directory is not a trusted directory.');
+        },
+      },
+    );
+
+    expect(setExitStatus).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr).toEqual(['Attached review could not be completed.']);
+    expect(stdout).toEqual([]);
+    expect(opened).toBe(false);
   });
 
   it('never calls the descriptor port for a non-conversation run', async () => {

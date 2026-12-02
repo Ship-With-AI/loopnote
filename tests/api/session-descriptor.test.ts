@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
 import {
   SessionDescriptorSchema,
+  SessionDescriptorError,
   writeSessionDescriptor,
   readSessionDescriptor,
   removeSessionDescriptor,
@@ -41,8 +42,12 @@ function descriptorFor(overrides: Partial<SessionDescriptor> = {}): SessionDescr
   });
 }
 
+function stateRootOf(repositoryRoot: string): string {
+  return join(repositoryRoot, RENAME_MAP.repoStateDir.replace(/\/$/, ''));
+}
+
 function sessionsDirectoryOf(repositoryRoot: string): string {
-  return join(repositoryRoot, RENAME_MAP.repoStateDir.replace(/\/$/, ''), 'sessions');
+  return join(stateRootOf(repositoryRoot), 'sessions');
 }
 
 function failingFileSystem(
@@ -173,6 +178,78 @@ describe('writeSessionDescriptor — atomic 0700/0600 writer', () => {
     expect(onDisk).toEqual(first);
     const entries = await fs.readdir(sessionsDirectoryOf(repositoryRoot));
     expect(entries).toHaveLength(1);
+  });
+
+  test('refuses a symlinked sessions directory and writes nothing at the symlink target', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const attackerDirectory = await root();
+    await fs.mkdir(stateRootOf(repositoryRoot), { recursive: true, mode: 0o700 });
+    await fs.symlink(attackerDirectory, sessionsDirectoryOf(repositoryRoot));
+    const descriptor = descriptorFor();
+
+    const error: unknown = await writeSessionDescriptor(repositoryRoot, descriptor).catch(
+      (value: unknown) => value,
+    );
+
+    expect(error).toBeInstanceOf(SessionDescriptorError);
+    expect((error as Error).message).not.toContain(descriptor.agentToken);
+    await expect(fs.readdir(attackerDirectory)).resolves.toEqual([]);
+  });
+
+  test('refuses a symlinked .loopnote root and writes nothing at the symlink target', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const attackerDirectory = await root();
+    await fs.symlink(attackerDirectory, stateRootOf(repositoryRoot));
+
+    await expect(writeSessionDescriptor(repositoryRoot, descriptorFor())).rejects.toBeInstanceOf(
+      SessionDescriptorError,
+    );
+
+    await expect(fs.readdir(attackerDirectory)).resolves.toEqual([]);
+  });
+
+  test('refuses an existing sessions directory carrying group or other permission bits', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const sessionsDirectory = sessionsDirectoryOf(repositoryRoot);
+    await fs.mkdir(sessionsDirectory, { recursive: true, mode: 0o700 });
+    await fs.chmod(sessionsDirectory, 0o755);
+
+    await expect(writeSessionDescriptor(repositoryRoot, descriptorFor())).rejects.toBeInstanceOf(
+      SessionDescriptorError,
+    );
+
+    await expect(fs.readdir(sessionsDirectory)).resolves.toEqual([]);
+  });
+
+  test('refuses a sessions directory owned by another user', async () => {
+    if (typeof process.getuid !== 'function') return;
+    const repositoryRoot = await root();
+    const sessionsDirectory = sessionsDirectoryOf(repositoryRoot);
+    await fs.mkdir(sessionsDirectory, { recursive: true, mode: 0o700 });
+    const realGetuid = process.getuid.bind(process);
+    process.getuid = (() => realGetuid() + 1) as typeof process.getuid;
+    try {
+      await expect(writeSessionDescriptor(repositoryRoot, descriptorFor())).rejects.toBeInstanceOf(
+        SessionDescriptorError,
+      );
+    } finally {
+      process.getuid = realGetuid;
+    }
+
+    await expect(fs.readdir(sessionsDirectory)).resolves.toEqual([]);
+  });
+
+  test('reuses an existing 0700 sessions directory and the descriptor reads back', async () => {
+    const repositoryRoot = await root();
+    await fs.mkdir(sessionsDirectoryOf(repositoryRoot), { recursive: true, mode: 0o700 });
+    const descriptor = descriptorFor();
+
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptor);
+
+    await expect(readSessionDescriptor(canonicalPath)).resolves.toEqual(descriptor);
   });
 });
 
