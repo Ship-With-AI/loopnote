@@ -5,15 +5,54 @@ import {
   type ChangedFileInventoryEntry,
   type CommentGroupSections,
   type ReviewCommentProjection,
+  type ReviewPathIdentity,
+  type ReviewReplyProjection,
 } from './comment-groups.js';
 
-export { projectCommentGroups, type ReviewCommentProjection } from './comment-groups.js';
+export { projectCommentGroups, type ReviewCommentProjection, type ReviewReplyProjection } from './comment-groups.js';
 
 export type ReviewCanonicalDraft = Readonly<{
   revision: number;
   summary: string;
   comments: readonly ReviewCommentProjection[];
 }>;
+
+/**
+ * Shape of a canonical draft as it arrives from the server: the `GET /api/draft`
+ * view (`DraftViewSchema`) and every mutation response (`ReviewDraftV1Schema`)
+ * both satisfy it. `replies` is optional because a thread without replies omits
+ * the key entirely (D-15).
+ */
+export type ServerCanonicalDraft = Readonly<{
+  revision: number;
+  summary: string;
+  comments: readonly Readonly<{
+    id: string;
+    state: 'open' | 'resolved';
+    body: string;
+    createdAt: string;
+    anchor: Readonly<{ side: 'base' | 'head'; line: number; path: ReviewPathIdentity }>;
+    replies?: readonly ReviewReplyProjection[];
+  }>[];
+}>;
+
+/** Projects a server-authoritative draft onto the browser's canonical model. */
+export function projectCanonicalDraft(draft: ServerCanonicalDraft): ReviewCanonicalDraft {
+  return {
+    revision: draft.revision,
+    summary: draft.summary,
+    comments: draft.comments.map((comment) => ({
+      id: comment.id,
+      state: comment.state,
+      body: comment.body,
+      side: comment.anchor.side,
+      line: comment.anchor.line,
+      createdAt: comment.createdAt,
+      path: comment.anchor.path,
+      ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+    })),
+  };
+}
 
 export type ReviewPendingOperation = 'summary' | 'comment' | 'add' | 'delete' | 'resolve' | 'reopen' | 'reply';
 

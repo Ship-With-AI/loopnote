@@ -43,11 +43,13 @@ import { reconcileDraftComments } from './model/draft-reconciliation.js';
 import type { WorkspaceComment, WorkspaceState } from './model/workspace-state.js';
 import {
   createReviewDraftState,
+  projectCanonicalDraft,
   reviewPrimarySurface,
   type AttachedLifecycle,
   type ReadOnlyDraftLoad,
   type ReviewDraftState,
   type ReviewDraftSnapshot,
+  type ReviewReplyProjection,
   type ReviewPendingOperation,
 } from './model/review-draft-state.js';
 import {
@@ -78,6 +80,7 @@ type CanonicalReviewDraft = Readonly<{
     body: string;
     anchor: WorkspaceComment['recordedAnchor'];
     createdAt: string;
+    replies?: readonly ReviewReplyProjection[];
   }>[];
 }>;
 
@@ -638,23 +641,6 @@ async function loadFile(file: SessionFile): Promise<void> {
   }
 }
 
-
-function reviewCanonical(draft: CanonicalReviewDraft) {
-  return {
-    revision: draft.revision,
-    summary: draft.summary,
-    comments: draft.comments.map((comment) => ({
-      id: comment.id,
-      state: comment.state,
-      body: comment.body,
-      side: comment.anchor.side,
-      line: comment.anchor.line,
-      createdAt: comment.createdAt,
-      path: comment.anchor.path,
-    })),
-  };
-}
-
 function acceptedWorkspaceComments(
   draft: CanonicalReviewDraft,
   addedComment?: WorkspaceComment,
@@ -682,7 +668,7 @@ function acceptReviewDraft(
   successfulBuffer?: 'summary' | string,
   addedComment?: WorkspaceComment,
 ): void {
-  reviewState?.accept(reviewCanonical(draft), successfulBuffer);
+  reviewState?.accept(projectCanonicalDraft(draft), successfulBuffer);
   refreshReviewSnapshot();
   draftRevision.value = draft.revision;
   if (workspace !== undefined) {
@@ -697,7 +683,7 @@ function initializeReviewDraft(
   comments: readonly WorkspaceComment[],
 ): void {
   draftRevision.value = draft.revision;
-  reviewState = createReviewDraftState(reviewCanonical(draft));
+  reviewState = createReviewDraftState(projectCanonicalDraft(draft));
   refreshReviewSnapshot();
   const reviewable = reviewableFiles.value;
   if (reviewable.length > 0) {
@@ -825,7 +811,7 @@ function mutateReview(request: DraftMutationRequest, successfulBuffer?: 'summary
     if (result.kind === 'revisionConflict') {
       reviewFailure.value = null;
       latestConflictDraft = result.latest;
-      reviewState?.conflict(reviewCanonical(result.latest), request.expectedRevision);
+      reviewState?.conflict(projectCanonicalDraft(result.latest), request.expectedRevision);
       refreshReviewSnapshot();
       return;
     }
@@ -940,7 +926,7 @@ async function reloadLatestReview(): Promise<void> {
     }
 
     reviewState?.conflict(
-      reviewCanonical(loaded.draft),
+      projectCanonicalDraft(loaded.draft),
       reviewDraft.value?.conflict?.expectedRevision ?? exportConflict?.expectedRevision ?? loaded.draft.revision,
     );
     reviewState?.reloadLatest();
@@ -1002,7 +988,7 @@ async function runCommands(commands: readonly WorkspaceCommand[]): Promise<void>
           }
           if (result.kind === 'revisionConflict') {
             latestConflictDraft = result.latest;
-            reviewState?.conflict(reviewCanonical(result.latest), result.expectedRevision);
+            reviewState?.conflict(projectCanonicalDraft(result.latest), result.expectedRevision);
             refreshReviewSnapshot();
             const message = 'Comment wasn’t added. Your text is still here. Reload the latest draft before trying again.';
             dispatchWorkspace({

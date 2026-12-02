@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
+import { DraftLoadResponseSchema } from '../../src/contracts/api.js';
+import { RENAME_MAP } from '../../src/domain/product-identity.js';
 import {
   createReviewDraftState,
+  projectCanonicalDraft,
   projectCommentGroups,
   type ReviewCommentProjection,
 } from '../../src/web/model/review-draft-state.js';
@@ -73,5 +76,73 @@ describe('canonical versus attempted review state', () => {
     expect(state.snapshot().summaryBuffer).toBe('Attempted summary');
     expect(state.snapshot().retained.summary).toBe(true);
     expect(state.snapshot().pending).toBeNull();
+  });
+});
+
+describe('browser projection of a draft that carries replies', () => {
+  const replyBearingLoad = {
+    kind: 'current',
+    path: `${RENAME_MAP.repoStateDir}drafts/${'a'.repeat(40)}.json`,
+    draft: {
+      schemaVersion: 1,
+      comparison: {
+        baseCommitOid: '1'.repeat(40),
+        headCommitOid: '2'.repeat(40),
+        mergeBaseOid: '3'.repeat(40),
+      },
+      revision: 7,
+      summary: '# Saved',
+      comments: [{
+        id: 'comment_00000000-0000-4000-8000-000000000001',
+        state: 'open',
+        body: 'Needs an answer.',
+        anchor: {
+          version: 'durable-anchor-v1',
+          path: { utf8: 'src/a.ts', display: 'src/a.ts', bytesBase64url: 'c3JjL2EudHM' },
+          safeDisplayPath: 'src/a.ts',
+          side: 'head',
+          line: 10,
+          blobOid: '4'.repeat(40),
+          selectedText: 'after',
+          context: { before: [], target: { line: 10, text: 'after' }, after: [] },
+          contextHash: { algorithm: 'sha256-v1', value: 'b'.repeat(64) },
+          uniqueKey: 'c'.repeat(64),
+        },
+        createdAt: '2026-07-22T00:00:00.000Z',
+        updatedAt: '2026-07-22T00:00:00.000Z',
+        verification: { state: 'verified', reason: 'exact-match' },
+        replies: [{
+          id: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          author: 'agent',
+          body: 'Answered.',
+          createdAt: '2026-07-22T00:01:00.000Z',
+        }],
+      }],
+    },
+  } as const;
+
+  test('parses a reply-bearing GET /api/draft payload and keeps the replies in the canonical model', () => {
+    const parsed = DraftLoadResponseSchema.parse(replyBearingLoad);
+    expect(parsed.kind).toBe('current');
+    if (parsed.kind !== 'current') throw new Error('Expected the current draft.');
+
+    const state = createReviewDraftState(projectCanonicalDraft(parsed.draft));
+    expect(state.snapshot().canonical.comments[0]!.replies).toEqual([{
+      id: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      author: 'agent',
+      body: 'Answered.',
+      createdAt: '2026-07-22T00:01:00.000Z',
+    }]);
+  });
+
+  test('omits replies entirely for a thread that has none', () => {
+    const { replies: _replies, ...withoutReplies } = replyBearingLoad.draft.comments[0];
+    const parsed = DraftLoadResponseSchema.parse({
+      ...replyBearingLoad,
+      draft: { ...replyBearingLoad.draft, comments: [withoutReplies] },
+    });
+    if (parsed.kind !== 'current') throw new Error('Expected the current draft.');
+
+    expect('replies' in projectCanonicalDraft(parsed.draft).comments[0]!).toBe(false);
   });
 });

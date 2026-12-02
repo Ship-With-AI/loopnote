@@ -3,6 +3,13 @@ export type ReviewPathIdentity = Readonly<{
   display: string;
 }>;
 
+export type ReviewReplyProjection = Readonly<{
+  id: string;
+  author: 'developer' | 'agent';
+  body: string;
+  createdAt: string;
+}>;
+
 export type ReviewCommentProjection = Readonly<{
   id: string;
   state: 'open' | 'resolved';
@@ -11,6 +18,7 @@ export type ReviewCommentProjection = Readonly<{
   line: number;
   createdAt: string;
   path: ReviewPathIdentity;
+  replies?: readonly ReviewReplyProjection[];
 }>;
 
 export type ChangedFileInventoryEntry = Readonly<{

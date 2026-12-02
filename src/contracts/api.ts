@@ -17,6 +17,7 @@ import {
   CommentBodySchema,
   CommentIdSchema,
   DraftComparisonSchema,
+  DraftReplySchema,
   DurableAnchorV1Schema,
   ReplyIdSchema,
   RevisionSchema,
@@ -93,6 +94,7 @@ const DraftCommentViewSchema = z
       anchor: DurableAnchorV1Schema,
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
+      replies: z.array(DraftReplySchema).max(500).readonly().optional(),
       verification: AnchorVerificationSchema,
     }),
     z.strictObject({
@@ -103,6 +105,7 @@ const DraftCommentViewSchema = z
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
       resolvedAt: z.string().datetime(),
+      replies: z.array(DraftReplySchema).max(500).readonly().optional(),
       verification: AnchorVerificationSchema,
     }),
   ])

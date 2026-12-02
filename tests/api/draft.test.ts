@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { DraftLoadResponseSchema } from '../../src/contracts/api.js';
 import type { PinnedComparison } from '../../src/contracts/comparison.js';
 import { comparisonKey, rangeReviewKey } from '../../src/domain/comparison-key.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
@@ -437,5 +438,42 @@ describe('comparison-local draft routes', () => {
     });
     expect(deleted.statusCode).toBe(409);
     expect(deleted.json()).toEqual({ kind: 'threadHasReplies' });
+  });
+
+  test('GET /api/draft returns the thread replies for a session that has them', async () => {
+    const app = buildApp(await root(), undefined, undefined, undefined, 'after\n', false, undefined, undefined, true);
+    const added = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Reload must keep working.' },
+    });
+    const commentId = addedCommentId(added);
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers,
+      payload: { type: 'addReply', expectedRevision: 1, commentId, replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', body: 'Reply that must survive a reload' },
+    })).statusCode).toBe(200);
+
+    const reloaded = await app.inject({ method: 'GET', url: '/api/draft', headers });
+    expect(reloaded.statusCode).toBe(200);
+    expect(reloaded.json()).toMatchObject({
+      kind: 'current',
+      draft: {
+        revision: 2,
+        comments: [{
+          id: commentId,
+          state: 'open',
+          verification: { state: 'verified', reason: 'exact-match' },
+          replies: [{
+            id: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            author: 'developer',
+            body: 'Reply that must survive a reload',
+          }],
+        }],
+      },
+    });
+    expect(DraftLoadResponseSchema.parse(reloaded.json())).toMatchObject({ kind: 'current' });
   });
 });
