@@ -1005,3 +1005,237 @@ describe('conversation wiring (D-01, D-02, D-03, D-09)', () => {
     await running;
   });
 });
+
+describe('descriptor lifecycle (D-06, D-08)', () => {
+  const comparison = {
+    repositoryRoot: '/repo',
+    objectFormat: 'sha1',
+    base: { label: 'main', oid: '1'.repeat(40) },
+    head: { label: 'feature', oid: '2'.repeat(40) },
+    mergeBaseOid: '1'.repeat(40),
+    changedFiles: [],
+    hasCommittedChanges: false,
+    range: {
+      kind: 'revisions',
+      requestedBase: 'main',
+      requestedHead: 'feature',
+      baseOid: '1'.repeat(40),
+      headOid: '2'.repeat(40),
+      pathspecs: ['src', ':!generated'],
+      reviewKey: 'f'.repeat(64),
+    },
+  } satisfies PinnedComparison;
+
+  function stubApp(port: number): SessionApp {
+    return {
+      listen: vi.fn(async () => {}),
+      server: { address: () => ({ address: '127.0.0.1', port }) },
+      bindSessionSecurity: vi.fn(),
+      close: vi.fn(async () => {}),
+    } as unknown as SessionApp;
+  }
+
+  it('writes a descriptor carrying the bound port, pid, sessionId, agentToken and mode (D-06)', async () => {
+    const signalSource = new EventEmitter();
+    let writtenRoot: string | undefined;
+    let written: Record<string, unknown> | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: () => stubApp(43301),
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: async (repositoryRoot, descriptor) => {
+          writtenRoot = repositoryRoot;
+          written = descriptor as unknown as Record<string, unknown>;
+          return { remove: async () => {} };
+        },
+      },
+    );
+    await vi.waitFor(() => {
+      expect(written).toBeDefined();
+    });
+    signalSource.emit('SIGINT');
+    await running;
+
+    expect(writtenRoot).toBe('/repo');
+    expect(written?.schemaVersion).toBe(1);
+    expect(written?.port).toBe(43301);
+    expect(written?.pid).toBe(process.pid);
+    expect(written?.mode).toBe('revisions');
+    expect(typeof written?.sessionId).toBe('string');
+    expect(typeof written?.agentToken).toBe('string');
+    expect(typeof written?.startedAt).toBe('string');
+  });
+
+  it('removes the descriptor after Finish completes normally', async () => {
+    const signalSource = new EventEmitter();
+    let removed = false;
+    let attached: AttachedCompletionOptions | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          attached = options.attachedCompletion;
+          return stubApp(43302);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        stdout: async () => {},
+        signalSource,
+        writeSessionDescriptor: async () => ({
+          remove: async () => {
+            removed = true;
+          },
+        }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(attached).toBeDefined();
+    });
+    if (attached === undefined) {
+      throw new Error('Expected attached completion options');
+    }
+    const attachedCompletion = attached;
+    const canonical = new TextEncoder().encode('{"schemaVersion":2}');
+    await attachedCompletion.coordinator.finish(0, async () => {
+      await attachedCompletion.deliver(canonical);
+      return { kind: 'completed', revision: 0 };
+    });
+    attachedCompletion.coordinator.markResponseSettled();
+    await running;
+
+    expect(removed).toBe(true);
+  });
+
+  it('removes the descriptor when the coordinator is cancelled', async () => {
+    let removed = false;
+    let coordinator: AttachedCompletionCoordinator | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          coordinator = options.attachedCompletion!.coordinator;
+          return stubApp(43303);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        writeSessionDescriptor: async () => ({
+          remove: async () => {
+            removed = true;
+          },
+        }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(coordinator).toBeDefined();
+    });
+    coordinator?.cancel();
+    await running;
+
+    expect(removed).toBe(true);
+  });
+
+  it('removes the descriptor when SIGINT arrives', async () => {
+    const signalSource = new EventEmitter();
+    let removed = false;
+    let ready = false;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: () => {
+          ready = true;
+          return stubApp(43304);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: async () => ({
+          remove: async () => {
+            removed = true;
+          },
+        }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(ready).toBe(true);
+    });
+    signalSource.emit('SIGINT');
+    await running;
+
+    expect(removed).toBe(true);
+  });
+
+  it('removes the descriptor when the launch throws after the write completes', async () => {
+    let removed = false;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: () => stubApp(43305),
+        openBrowser: async () => {
+          throw new Error('browser launch failed');
+        },
+        output: () => {},
+        writeSessionDescriptor: async () => ({
+          remove: async () => {
+            removed = true;
+          },
+        }),
+      },
+    );
+    await running;
+
+    expect(removed).toBe(true);
+  });
+
+  it('never calls the descriptor port for a non-conversation run', async () => {
+    const signalSource = new EventEmitter();
+    const port = vi.fn(async () => ({ remove: async () => {} }));
+    let ready = false;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request()),
+        createRangeComparison: async () => comparison,
+        createSessionApp: () => {
+          ready = true;
+          return stubApp(43306);
+        },
+        openBrowser: async () => {},
+        output: () => {},
+        signalSource,
+        writeSessionDescriptor: port,
+      },
+    );
+    await vi.waitFor(() => {
+      expect(ready).toBe(true);
+    });
+    signalSource.emit('SIGINT');
+    await running;
+
+    expect(port).not.toHaveBeenCalled();
+  });
+});
