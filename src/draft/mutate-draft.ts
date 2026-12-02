@@ -2,52 +2,54 @@ import {
   DraftMutationSchema,
   ReviewDraftV1Schema,
   type DraftMutation,
+  type ReplyAuthor,
   type ReviewDraftV1,
 } from '../contracts/draft.js';
 
-export type DraftMutationFailureKind = 'invalidTarget' | 'illegalTransition';
+export type DraftMutationFailureKind = 'invalidTarget' | 'illegalTransition' | 'threadHasReplies' | 'replyLimitExceeded';
 
 export type DraftMutationApplication =
   | Readonly<{ readonly kind: 'applied'; readonly draft: ReviewDraftV1 }>
   | Readonly<{ readonly kind: DraftMutationFailureKind }>;
 
+const MAX_REPLIES_PER_THREAD = 500;
+
 export function applyDraftMutation(
   current: ReviewDraftV1,
   input: DraftMutation,
   timestamp: string,
+  replyAuthor?: ReplyAuthor,
 ): DraftMutationApplication {
   const mutation = DraftMutationSchema.parse(input);
 
-  switch (mutation.type) {
-    case 'addComment': {
-      if (current.comments.some((comment) => comment.anchor.uniqueKey === mutation.anchor.uniqueKey)) {
-        return Object.freeze({ kind: 'invalidTarget' });
-      }
-      return Object.freeze({
-        kind: 'applied',
-        draft: ReviewDraftV1Schema.parse({
-          ...current,
-          comments: [
-            ...current.comments,
-            {
-              id: mutation.commentId,
-              state: 'open',
-              body: mutation.body,
-              anchor: mutation.anchor,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            },
-          ],
-        }),
-      });
+  if (mutation.type === 'addComment') {
+    if (current.comments.some((comment) => comment.anchor.uniqueKey === mutation.anchor.uniqueKey)) {
+      return Object.freeze({ kind: 'invalidTarget' });
     }
-    case 'setSummary':
-      return Object.freeze({
-        kind: 'applied',
-        draft: ReviewDraftV1Schema.parse({ ...current, summary: mutation.markdown }),
-      });
-    default:
-      break;
+    return Object.freeze({
+      kind: 'applied',
+      draft: ReviewDraftV1Schema.parse({
+        ...current,
+        comments: [
+          ...current.comments,
+          {
+            id: mutation.commentId,
+            state: 'open',
+            body: mutation.body,
+            anchor: mutation.anchor,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        ],
+      }),
+    });
+  }
+
+  if (mutation.type === 'setSummary') {
+    return Object.freeze({
+      kind: 'applied',
+      draft: ReviewDraftV1Schema.parse({ ...current, summary: mutation.markdown }),
+    });
   }
 
   const comment = current.comments.find((candidate) => candidate.id === mutation.commentId);
@@ -57,6 +59,9 @@ export function applyDraftMutation(
 
   switch (mutation.type) {
     case 'editComment':
+      if ((comment.replies?.length ?? 0) > 0) {
+        return Object.freeze({ kind: 'threadHasReplies' });
+      }
       return Object.freeze({
         kind: 'applied',
         draft: ReviewDraftV1Schema.parse({
@@ -67,6 +72,9 @@ export function applyDraftMutation(
         }),
       });
     case 'deleteComment':
+      if ((comment.replies?.length ?? 0) > 0) {
+        return Object.freeze({ kind: 'threadHasReplies' });
+      }
       return Object.freeze({
         kind: 'applied',
         draft: ReviewDraftV1Schema.parse({
@@ -106,5 +114,45 @@ export function applyDraftMutation(
           }),
         }),
       });
+    case 'addReply': {
+      if (replyAuthor === undefined) {
+        throw new Error('addReply requires a trusted replyAuthor.');
+      }
+      const existsOnAnotherThread = current.comments.some(
+        (candidate) => candidate.id !== comment.id && (candidate.replies ?? []).some((reply) => reply.id === mutation.replyId),
+      );
+      if (existsOnAnotherThread) {
+        return Object.freeze({ kind: 'invalidTarget' });
+      }
+      const replies = comment.replies ?? [];
+      if (replies.some((reply) => reply.id === mutation.replyId)) {
+        return Object.freeze({ kind: 'applied', draft: current });
+      }
+      if (replies.length >= MAX_REPLIES_PER_THREAD) {
+        return Object.freeze({ kind: 'replyLimitExceeded' });
+      }
+      const newReply = { id: mutation.replyId, author: replyAuthor, body: mutation.body, createdAt: timestamp };
+      const updatedReplies = [...replies, newReply];
+      return Object.freeze({
+        kind: 'applied',
+        draft: ReviewDraftV1Schema.parse({
+          ...current,
+          comments: current.comments.map((candidate) => {
+            if (candidate.id !== comment.id) {
+              return candidate;
+            }
+            if (candidate.state === 'resolved' && replyAuthor === 'developer') {
+              const { resolvedAt: _resolvedAt, ...reopened } = candidate;
+              return { ...reopened, state: 'open' as const, updatedAt: timestamp, replies: updatedReplies };
+            }
+            return { ...candidate, updatedAt: timestamp, replies: updatedReplies };
+          }),
+        }),
+      });
+    }
+    default: {
+      const exhaustive: never = mutation;
+      throw new Error(`Unhandled mutation type: ${(exhaustive as DraftMutation).type}`);
+    }
   }
 }

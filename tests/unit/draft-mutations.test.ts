@@ -54,13 +54,33 @@ function draft(state: 'open' | 'resolved' = 'open'): ReviewDraftV1 {
   });
 }
 
-function applied(current: ReviewDraftV1, mutation: DraftMutation): ReviewDraftV1 {
-  const result = applyDraftMutation(current, mutation, '2026-07-22T08:02:00.000Z');
+function applied(current: ReviewDraftV1, mutation: DraftMutation, replyAuthor?: 'developer' | 'agent'): ReviewDraftV1 {
+  const result = applyDraftMutation(current, mutation, '2026-07-22T08:02:00.000Z', replyAuthor);
   expect(result.kind).toBe('applied');
   if (result.kind !== 'applied') {
     throw new Error(`Expected an applied mutation, received ${result.kind}.`);
   }
   return result.draft;
+}
+
+const replyId = 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+function draftWithReplies(
+  count: number,
+  state: 'open' | 'resolved' = 'open',
+): ReviewDraftV1 {
+  const base = draft(state);
+  const existingComment = base.comments[0]!;
+  const replies = Array.from({ length: count }, (_unused, index) => ({
+    id: `reply_bbbbbbbb-bbbb-4bbb-8bbb-${index.toString().padStart(12, '0')}`,
+    author: 'developer' as const,
+    body: `Reply number ${index}`,
+    createdAt: '2026-07-22T08:00:30.000Z',
+  }));
+  return ReviewDraftV1Schema.parse({
+    ...base,
+    comments: [{ ...existingComment, replies }],
+  });
 }
 
 describe('aggregate draft mutation contracts', () => {
@@ -192,13 +212,80 @@ describe('aggregate draft mutation reducer', () => {
         expect(next.comments).toEqual(draft().comments);
       },
     },
+    {
+      name: 'adds a developer reply to an open comment',
+      current: draft(),
+      mutation: { type: 'addReply', commentId, replyId, body: 'Developer reply' },
+      replyAuthor: 'developer' as const,
+      verify(next: ReviewDraftV1) {
+        expect(next.comments[0]!.state).toBe('open');
+        expect(next.comments[0]!.updatedAt).toBe('2026-07-22T08:02:00.000Z');
+        expect(next.comments[0]!.replies).toEqual([
+          { id: replyId, author: 'developer', body: 'Developer reply', createdAt: '2026-07-22T08:02:00.000Z' },
+        ]);
+      },
+    },
+    {
+      name: 'adds an agent reply to an open comment',
+      current: draft(),
+      mutation: { type: 'addReply', commentId, replyId, body: 'Agent reply' },
+      replyAuthor: 'agent' as const,
+      verify(next: ReviewDraftV1) {
+        expect(next.comments[0]!.replies).toEqual([
+          { id: replyId, author: 'agent', body: 'Agent reply', createdAt: '2026-07-22T08:02:00.000Z' },
+        ]);
+      },
+    },
+    {
+      name: 'a developer reply to a resolved comment reopens it and removes resolvedAt',
+      current: draft('resolved'),
+      mutation: { type: 'addReply', commentId, replyId, body: 'Reopening reply' },
+      replyAuthor: 'developer' as const,
+      verify(next: ReviewDraftV1) {
+        expect(next.comments[0]!.state).toBe('open');
+        expect('resolvedAt' in next.comments[0]!).toBe(false);
+        expect(next.comments[0]!.updatedAt).toBe('2026-07-22T08:02:00.000Z');
+        expect(next.comments[0]!.replies).toHaveLength(1);
+      },
+    },
+    {
+      name: 'an agent reply to a resolved comment keeps it resolved and is detectable as unseen',
+      current: draft('resolved'),
+      mutation: { type: 'addReply', commentId, replyId, body: 'Agent answers while resolved' },
+      replyAuthor: 'agent' as const,
+      verify(next: ReviewDraftV1) {
+        const comment = next.comments[0]!;
+        expect(comment.state).toBe('resolved');
+        if (comment.state !== 'resolved') {
+          throw new Error('Expected the comment to remain resolved.');
+        }
+        expect(comment.resolvedAt).toBe('2026-07-22T08:01:00.000Z');
+        expect(comment.replies).toHaveLength(1);
+        expect(comment.replies![0]!.createdAt > comment.resolvedAt).toBe(true);
+      },
+    },
+    {
+      name: 'a repeated addReply with an existing reply id on the same thread is idempotent',
+      current: draftWithReplies(1),
+      mutation: {
+        type: 'addReply',
+        commentId,
+        replyId: 'reply_bbbbbbbb-bbbb-4bbb-8bbb-000000000000',
+        body: 'Reply number 0',
+      },
+      replyAuthor: 'developer' as const,
+      verify(next: ReviewDraftV1) {
+        expect(next).toEqual(draftWithReplies(1));
+      },
+    },
   ] satisfies ReadonlyArray<{
     readonly name: string;
     readonly current: ReviewDraftV1;
     readonly mutation: DraftMutation;
+    readonly replyAuthor?: 'developer' | 'agent';
     readonly verify: (next: ReviewDraftV1) => void;
-  }>)('$name', ({ current, mutation, verify }) => {
-    verify(applied(current, mutation));
+  }>)('$name', ({ current, mutation, replyAuthor, verify }) => {
+    verify(applied(current, mutation, replyAuthor));
   });
 
   test.each([
@@ -235,12 +322,69 @@ describe('aggregate draft mutation reducer', () => {
       mutation: { type: 'reopenComment', commentId },
       kind: 'illegalTransition',
     },
+    {
+      name: 'rejects addReply on a missing comment',
+      current: draft(),
+      mutation: {
+        type: 'addReply',
+        commentId: 'comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        replyId,
+        body: 'Nobody to reply to',
+      },
+      replyAuthor: 'developer' as const,
+      kind: 'invalidTarget',
+    },
+    {
+      name: 'rejects addReply whose replyId already exists on a different thread',
+      current: ReviewDraftV1Schema.parse({
+        ...draftWithReplies(1),
+        comments: [
+          draftWithReplies(1).comments[0],
+          {
+            id: 'comment_cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+            state: 'open',
+            body: 'Second thread',
+            anchor: { ...anchor(), uniqueKey: 'd'.repeat(64) },
+            createdAt: '2026-07-22T08:00:00.000Z',
+            updatedAt: '2026-07-22T08:00:00.000Z',
+          },
+        ],
+      }),
+      mutation: {
+        type: 'addReply',
+        commentId: 'comment_cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        replyId: 'reply_bbbbbbbb-bbbb-4bbb-8bbb-000000000000',
+        body: 'Cross-thread collision',
+      },
+      replyAuthor: 'developer' as const,
+      kind: 'invalidTarget',
+    },
+    {
+      name: 'rejects the 501st addReply on one thread',
+      current: draftWithReplies(500),
+      mutation: { type: 'addReply', commentId, replyId, body: 'One reply too many' },
+      replyAuthor: 'developer' as const,
+      kind: 'replyLimitExceeded',
+    },
+    {
+      name: 'rejects editing a comment that already has a reply',
+      current: draftWithReplies(1),
+      mutation: { type: 'editComment', commentId, body: 'Should be refused' },
+      kind: 'threadHasReplies',
+    },
+    {
+      name: 'rejects deleting a comment that already has a reply',
+      current: draftWithReplies(1),
+      mutation: { type: 'deleteComment', commentId },
+      kind: 'threadHasReplies',
+    },
   ] satisfies ReadonlyArray<{
     readonly name: string;
     readonly current: ReviewDraftV1;
     readonly mutation: DraftMutation;
-    readonly kind: 'invalidTarget' | 'illegalTransition';
-  }>)('$name', ({ current, mutation, kind }) => {
-    expect(applyDraftMutation(current, mutation, '2026-07-22T08:02:00.000Z')).toEqual({ kind });
+    readonly replyAuthor?: 'developer' | 'agent';
+    readonly kind: 'invalidTarget' | 'illegalTransition' | 'threadHasReplies' | 'replyLimitExceeded';
+  }>)('$name', ({ current, mutation, replyAuthor, kind }) => {
+    expect(applyDraftMutation(current, mutation, '2026-07-22T08:02:00.000Z', replyAuthor)).toEqual({ kind });
   });
 });
