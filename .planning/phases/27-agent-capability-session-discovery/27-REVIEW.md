@@ -27,7 +27,7 @@ findings:
   info: 1
   total: 2
   necessity: 0
-status: issues_found
+status: fixed
 ---
 
 # Phase 27: Code Review Report
@@ -35,7 +35,7 @@ status: issues_found
 **Reviewed:** 2026-12-02
 **Depth:** standard
 **Files Reviewed:** 17
-**Status:** issues_found
+**Status:** fixed (see `27-REVIEW-FIX.md`)
 
 ## Summary
 
@@ -88,6 +88,22 @@ and call it before `fileSystem.mkdir(...)` in `writeSessionDescriptor`, throwing
 **Issue:** The comment states the sessions-directory permission gate is "never [applied to] the `.loopnote/` root, which the draft store creates with no explicit mode and is 0755 in most real repositories." This is not reliably true: `src/server/export-store.ts:191,254` creates `.loopnote/` itself via a non-recursive `mkdir(component, { mode: 0o700 })`, and — more relevantly to this same file — `writeSessionDescriptor`'s own `fs.mkdir(sessionsDirectory, { recursive: true, mode: 0o700 })` call applies `0o700` to *every* directory level it creates (verified: Node's recursive `mkdir` uses one mode for all newly-created ancestors), so if a conversation session is the very first thing to touch a fresh repository's state directory, `.loopnote/` itself is created at `0700`, not `0755`. This doesn't affect correctness (the permission/owner gate deliberately only inspects the sessions directory, never the parent, so the gate's behavior is unaffected either way) — it's a documentation accuracy issue for future maintainers reasoning about the permission model.
 
 **Fix:** Soften the comment to not assert a specific real-world default, e.g.: "Scoped to the sessions directory only — never the `.loopnote/` root, whose mode depends on whichever code path created it first (0700 via `export-store.ts`'s `managedDirectory`, default-umask via `draft-store.ts`'s unmoded recursive `mkdir`, or 0700 via this writer's own recursive `mkdir` if it runs first). Gating the root would refuse sessions whenever that mode happens to be more permissive than expected."
+
+## Fixes
+
+Applied 2026-12-02 by the agent (gsd-code-fixer). Full detail, including residual risk and the pre-fix red confirmation: `27-REVIEW-FIX.md`.
+
+### CR-01 — status: fixed
+
+**Commit:** d5d060b — `src/server/session-descriptor.ts`, `tests/api/session-descriptor.test.ts`, `tests/cli/request.test.ts`
+
+`writeSessionDescriptor` now gates both managed components before creating anything. `inspectManagedDirectory` is the single shared definition of a trusted directory — the reader's `sessionsDirectoryIsTrusted` is a wrapper over it, so the two rules cannot drift. `.loopnote/` is refused when it is a symlink, a non-directory, or foreign-owned (its mode is deliberately not gated: 0755 is legitimate there); `.loopnote/sessions/` additionally requires no group/other bits. Refusals throw `SessionDescriptorError` with fixed messages carrying no descriptor bytes, and the gate runs before the write block so a refused path is never created in, written to, or unlinked from. The temp file is now opened with `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW` (the `link()` no-clobber publish is unchanged), and the directory fsync with `O_DIRECTORY|O_NOFOLLOW`. TOCTOU: both components are lstat'd before and after `mkdir` and compared by `dev`/`ino`, then the sessions directory is confirmed by opening it `O_DIRECTORY|O_NOFOLLOW` and comparing the handle's identity. Residual risk — Node has no `openat`, so the create/link/fsync still resolve by path; the window is narrowed to the gap between syscalls rather than closed.
+
+Regression tests (`tests/api/session-descriptor.test.ts`): symlinked `sessions/`, symlinked `.loopnote/`, 0755 `sessions/`, foreign-owned `sessions/` — all rejected with nothing written at the target; an existing 0700 `sessions/` still writes and reads back. `tests/cli/request.test.ts` gains the missing fail-closed case: a refused descriptor write ends the session with `setExitStatus(1)`, no URL or session line on stderr, no stdout bytes, and no browser launch.
+
+### IN-01 — status: fixed (incidentally)
+
+The misleading comment at the cited lines was removed when the permission predicates moved above the writer; its replacement states the mode provenance IN-01 asked for (0700 from `export-store.ts`, ambient umask from `draft-store.ts`, 0700 from this module's own recursive `mkdir`).
 
 ---
 
