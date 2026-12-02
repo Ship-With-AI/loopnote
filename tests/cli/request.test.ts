@@ -1239,3 +1239,130 @@ describe('descriptor lifecycle (D-06, D-08)', () => {
     expect(port).not.toHaveBeenCalled();
   });
 });
+
+describe('session-id stderr line (D-05, D-10)', () => {
+  const comparison = {
+    repositoryRoot: '/repo',
+    objectFormat: 'sha1',
+    base: { label: 'main', oid: '1'.repeat(40) },
+    head: { label: 'feature', oid: '2'.repeat(40) },
+    mergeBaseOid: '1'.repeat(40),
+    changedFiles: [],
+    hasCommittedChanges: false,
+    range: {
+      kind: 'revisions',
+      requestedBase: 'main',
+      requestedHead: 'feature',
+      baseOid: '1'.repeat(40),
+      headOid: '2'.repeat(40),
+      pathspecs: ['src', ':!generated'],
+      reviewKey: 'f'.repeat(64),
+    },
+  } satisfies PinnedComparison;
+
+  function stubApp(port: number): SessionApp {
+    return {
+      listen: vi.fn(async () => {}),
+      server: { address: () => ({ address: '127.0.0.1', port }) },
+      bindSessionSecurity: vi.fn(),
+      close: vi.fn(async () => {}),
+    } as unknown as SessionApp;
+  }
+
+  it('prints exactly one additional line naming the session id and the wait hint (D-10)', async () => {
+    const events: string[] = [];
+    const stdout: Uint8Array[] = [];
+    let attached: AttachedCompletionOptions | undefined;
+    let sessionId: string | undefined;
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          const agentSession = (options as unknown as { agentSession: () => { sessionId: string } }).agentSession;
+          sessionId = agentSession().sessionId;
+          attached = options.attachedCompletion;
+          return stubApp(43307);
+        },
+        openBrowser: async () => {
+          events.push('open');
+        },
+        output: (message) => {
+          events.push(`stderr:${message}`);
+        },
+        stdout: async (bytes) => {
+          events.push('stdout');
+          stdout.push(bytes);
+        },
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    void running.catch(() => {});
+
+    await vi.waitFor(() => {
+      expect(sessionId).toBeDefined();
+    });
+    if (attached === undefined) {
+      throw new Error('Expected attached completion options');
+    }
+    const attachedCompletion = attached;
+    const canonical = new TextEncoder().encode('{"schemaVersion":2}');
+    await attachedCompletion.coordinator.finish(0, async () => {
+      await attachedCompletion.deliver(canonical);
+      return { kind: 'completed', revision: 0 };
+    });
+    attachedCompletion.coordinator.markResponseSettled();
+    await running;
+
+    expect(stdout).toEqual([canonical]);
+    expect(events[0]).toMatch(/^stderr:http:\/\/127\.0\.0\.1:43307\/#token=[A-Za-z0-9_-]{43}$/u);
+    expect(events[1]).toBe('stderr:Open the URL above if the browser did not open. Press Ctrl+C to stop.');
+    expect(events[2]).toBe(`stderr:${RENAME_MAP.binCommand} wait --session ${sessionId}`);
+    expect(events.slice(3)).toEqual(['open', 'stdout']);
+  });
+
+  it('never prints the agent token; the browser token appears only in the URL fragment (D-05)', async () => {
+    const signalSource = new EventEmitter();
+    const events: string[] = [];
+    let sessionToken = '';
+    let agentToken = '';
+    const running = runOrdinaryAction(
+      { cwd: '/repo' },
+      {
+        isTTY: false,
+        input: chunks(),
+        readRequest: async () => AgentReviewRequestSchema.parse(request({ conversation: true })),
+        createRangeComparison: async () => comparison,
+        createSessionApp: (_comparison, options) => {
+          sessionToken = options.sessionToken;
+          agentToken = (options as unknown as { agentToken: string }).agentToken;
+          return stubApp(43308);
+        },
+        openBrowser: async () => {
+          events.push('open');
+        },
+        output: (message) => {
+          events.push(`stderr:${message}`);
+        },
+        signalSource,
+        writeSessionDescriptor: async () => ({ remove: async () => {} }),
+      },
+    );
+    await vi.waitFor(() => {
+      expect(agentToken).not.toBe('');
+    });
+    signalSource.emit('SIGINT');
+    await running;
+
+    expect(events[0]).toContain(sessionToken);
+    for (const event of events.slice(1)) {
+      expect(event).not.toContain(sessionToken);
+    }
+    for (const event of events) {
+      expect(event).not.toContain(agentToken);
+    }
+  });
+});
