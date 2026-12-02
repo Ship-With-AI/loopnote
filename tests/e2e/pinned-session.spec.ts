@@ -9,13 +9,15 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
@@ -35,6 +37,9 @@ import type {
 } from '../../src/contracts/api.js';
 import { canonicalRoot } from '../helpers/canonical-root.js';
 import { toCssRgb } from '../../src/web/theme/token-contract.js';
+import { readSessionDescriptor } from '../../src/server/session-descriptor.js';
+import { resolveConversationSession } from '../../src/cli/session-discovery.js';
+import { REQUEST_UNAVAILABLE_ERROR } from '../../src/server/security.js';
 
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -72,6 +77,7 @@ interface GeneratedRangeRequest {
   readonly kind: typeof reviewRequestKind;
   readonly schemaVersion: 1;
   readonly mode: 'revisions';
+  readonly conversation?: boolean;
   readonly revisions: Readonly<{
     readonly base: string;
     readonly head: string;
@@ -90,6 +96,14 @@ function rangeRequest(
     mode: 'revisions',
     revisions: { base, head, ...(pathspecs.length === 0 ? {} : { pathspecs }) },
   };
+}
+function conversationRangeRequest(
+  repository: GitFixture,
+  pathspecs: readonly string[] = [],
+  base = repository.baseRef,
+  head: string = repository.headRef,
+): GeneratedRangeRequest {
+  return { ...rangeRequest(repository, pathspecs, base, head), conversation: true };
 }
 
 function runPrerequisite(command: string, arguments_: readonly string[]): string {
@@ -246,6 +260,103 @@ async function stopGeneratedCli(running: RunningCli): Promise<{
 async function waitForLoopbackUrl(running: RunningCli): Promise<string> {
   const output = await waitForText(
     running.outputPath,
+    (content) =>
+      /http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]{43,}/.test(content) ||
+      running.child.exitCode !== null ||
+      running.child.signalCode !== null,
+  );
+  const match = output.match(
+    /http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]{43,}/,
+  );
+  expect(
+    match?.[0],
+    `[behavioral] generated CLI exited before publishing an ephemeral loopback URL. Output:\n${output}`,
+  ).toBeDefined();
+  return match![0];
+}
+
+interface RunningSessionCli {
+  readonly child: ChildProcess;
+  readonly stdoutPath: string;
+  readonly stderrPath: string;
+  readonly stdoutDescriptor: number;
+  readonly stderrDescriptor: number;
+}
+
+// Separate stdout/stderr descriptors (unlike startGeneratedCli's merged capture) and does NOT
+// wait for exit: a conversation session stays alive until Finish or a signal ends it. Tolerates
+// EPIPE on stdin the way agent-ready-export.spec.ts's startAttachedCli does.
+function startSessionCli(
+  repository: GitFixture,
+  request: GeneratedRangeRequest,
+): RunningSessionCli {
+  const stdoutPath = join(packedRoot, `session-stdout-${crypto.randomUUID()}.log`);
+  const stderrPath = join(packedRoot, `session-stderr-${crypto.randomUUID()}.log`);
+  const stdoutDescriptor = openSync(stdoutPath, 'w');
+  const stderrDescriptor = openSync(stderrPath, 'w');
+  const environment = { ...process.env };
+  delete environment.CMUX_WORKSPACE_ID;
+  delete environment.FORCE_COLOR;
+  delete environment.NO_COLOR;
+  const child = spawn(process.execPath, [executablePath], {
+    cwd: repository.nestedCwd,
+    env: {
+      ...environment,
+      PATH: `${fakeBinRoot}:${process.env.PATH ?? ''}`,
+    },
+    stdio: ['pipe', stdoutDescriptor, stderrDescriptor],
+  });
+  child.stdin!.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') throw error;
+  });
+  child.stdin!.end(JSON.stringify(request));
+  return { child, stdoutPath, stderrPath, stdoutDescriptor, stderrDescriptor };
+}
+
+async function stopSessionCli(running: RunningSessionCli): Promise<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}> {
+  if (running.child.exitCode === null && running.child.signalCode === null) {
+    running.child.kill('SIGINT');
+  }
+  const result = await waitForExit(running.child);
+  closeSync(running.stdoutDescriptor);
+  closeSync(running.stderrDescriptor);
+  return result;
+}
+
+function sessionsDirectoryFor(root: string): string {
+  return join(root, RENAME_MAP.repoStateDir.replace(/\/$/, ''), 'sessions');
+}
+
+async function waitForSessionDescriptor(sessionsDirectory: string): Promise<string> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (existsSync(sessionsDirectory)) {
+      const names = readdirSync(sessionsDirectory).filter((name) => name.endsWith('.json'));
+      if (names.length === 1) return join(sessionsDirectory, names[0]!);
+      if (names.length > 1) {
+        throw new Error(
+          `[behavioral] expected exactly one session descriptor in ${sessionsDirectory}, found: ${names.join(', ')}`,
+        );
+      }
+    }
+    const { promise, resolve: resolveWait } = Promise.withResolvers<void>();
+    setTimeout(resolveWait, 25);
+    await promise;
+  }
+  const listing = existsSync(sessionsDirectory)
+    ? readdirSync(sessionsDirectory).join(', ')
+    : '<sessions directory missing>';
+  throw new Error(
+    `[behavioral] timed out waiting for a session descriptor in ${sessionsDirectory}. Directory listing: ${listing}`,
+  );
+}
+
+async function waitForSessionLoopbackUrl(running: RunningSessionCli): Promise<string> {
+  const output = await waitForText(
+    running.stderrPath,
     (content) =>
       /http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]{43,}/.test(content) ||
       running.child.exitCode !== null ||
@@ -1375,6 +1486,131 @@ test('interrupt closes loopback session once', async ({ browser }, testInfo) => 
     if (running.child.exitCode === null && running.child.signalCode === null) {
       await stopGeneratedCli(running);
     }
+    await repository.cleanup();
+  }
+});
+
+test('conversation session: descriptor handoff, agent route, and credential absence (D-05, D-06, AGENT-11, AGENT-12)', async ({ request }) => {
+  const repository = await createGitFixture();
+  const sessionsDirectory = sessionsDirectoryFor(repository.root);
+  const running = startSessionCli(repository, conversationRangeRequest(repository));
+  try {
+    const descriptorPath = await waitForSessionDescriptor(sessionsDirectory);
+    const sessionsDirStat = statSync(sessionsDirectory);
+    const descriptorStat = statSync(descriptorPath);
+    expect(sessionsDirStat.mode & 0o077).toBe(0);
+    expect(descriptorStat.mode & 0o077).toBe(0);
+
+    const descriptor = await readSessionDescriptor(descriptorPath);
+    expect(descriptor, `[behavioral] descriptor at ${descriptorPath} failed to parse`).toBeDefined();
+    if (descriptor === undefined) throw new Error('Expected a readable session descriptor');
+    expect(basename(descriptorPath)).toBe(`${descriptor.sessionId}.json`);
+    expect(descriptor.schemaVersion).toBe(1);
+    expect(descriptor.pid).toBe(running.child.pid);
+    expect(descriptor.mode).toBe('revisions');
+    expect(typeof descriptor.port).toBe('number');
+    expect(typeof descriptor.agentToken).toBe('string');
+    expect(typeof descriptor.startedAt).toBe('string');
+
+    const urlLine = await waitForSessionLoopbackUrl(running);
+    const authority = `127.0.0.1:${descriptor.port}`;
+    const origin = `http://${authority}`;
+
+    const agentResponse = await request.get(`${origin}/api/agent/session`, {
+      headers: { authorization: `Bearer ${descriptor.agentToken}`, host: authority, origin },
+    });
+    expect(agentResponse.status()).toBe(200);
+    expect(await agentResponse.json()).toEqual({
+      sessionId: descriptor.sessionId,
+      mode: 'revisions',
+      status: 'active',
+    });
+
+    const browserToken = new URL(urlLine).hash.slice('#token='.length);
+    const browserOnAgentRoute = await request.get(`${origin}/api/agent/session`, {
+      headers: { authorization: `Bearer ${browserToken}`, host: authority, origin },
+    });
+    expect(browserOnAgentRoute.status()).toBe(401);
+    const genericDenial = await browserOnAgentRoute.json();
+    expect(genericDenial).toEqual(REQUEST_UNAVAILABLE_ERROR);
+
+    const agentOnMutationRoute = await request.post(`${origin}/api/draft/mutations`, {
+      headers: { authorization: `Bearer ${descriptor.agentToken}`, host: authority, origin },
+      data: {
+        type: 'addComment',
+        expectedRevision: 0,
+        fileId: `file_${'A'.repeat(43)}`,
+        side: 'head',
+        line: 1,
+        body: 'Should never land.',
+      },
+    });
+    expect(agentOnMutationRoute.status()).toBe(401);
+    expect(await agentOnMutationRoute.json()).toEqual(genericDenial);
+
+    const stderrBeforeExit = readFileSync(running.stderrPath, 'utf8');
+    const lines = stderrBeforeExit.trimEnd().split('\n');
+    expect(lines[0]).toBe(urlLine);
+    expect(lines[1]).toBe('Open the URL above if the browser did not open. Press Ctrl+C to stop.');
+    expect(lines[2]).toBe(`${RENAME_MAP.binCommand} wait --session ${descriptor.sessionId}`);
+    expect(stderrBeforeExit).not.toContain(descriptor.agentToken);
+
+    running.child.kill('SIGINT');
+    const exit = await waitForExit(running.child);
+    const stderrAfterExit = readFileSync(running.stderrPath, 'utf8');
+    expect(stderrAfterExit).not.toContain(descriptor.agentToken);
+    expect(exit.code).toBe(130);
+    expect(existsSync(descriptorPath)).toBe(false);
+  } finally {
+    await stopSessionCli(running);
+    await repository.cleanup();
+  }
+});
+
+test('conversation session: subdirectory discovery and explicit selector via resolveConversationSession (D-11, D-12)', async () => {
+  const repository = await createGitFixture();
+  const sessionsDirectory = sessionsDirectoryFor(repository.root);
+  const running = startSessionCli(repository, conversationRangeRequest(repository));
+  try {
+    const descriptorPath = await waitForSessionDescriptor(sessionsDirectory);
+    const descriptor = await readSessionDescriptor(descriptorPath);
+    if (descriptor === undefined) throw new Error('Expected a readable session descriptor');
+    await waitForSessionLoopbackUrl(running);
+
+    const resolved = await resolveConversationSession({ cwd: repository.nestedCwd });
+    expect(resolved).toEqual({ kind: 'resolved', path: descriptorPath, descriptor });
+
+    const explicit = await resolveConversationSession({
+      cwd: repository.nestedCwd,
+      sessionId: descriptor.sessionId,
+    });
+    expect(explicit).toEqual(resolved);
+
+    const missing = await resolveConversationSession({
+      cwd: repository.nestedCwd,
+      sessionId: 'session_does_not_exist',
+    });
+    expect(missing).toEqual({ kind: 'none' });
+  } finally {
+    await stopSessionCli(running);
+    await repository.cleanup();
+  }
+});
+
+test('non-conversation session: unchanged stderr and no sessions directory (D-01, PROTO-01)', async () => {
+  const repository = await createGitFixture();
+  const sessionsDirectory = sessionsDirectoryFor(repository.root);
+  const running = startSessionCli(repository, rangeRequest(repository));
+  try {
+    const urlLine = await waitForSessionLoopbackUrl(running);
+    const stderr = readFileSync(running.stderrPath, 'utf8');
+    const lines = stderr.trimEnd().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(urlLine);
+    expect(lines[1]).toBe('Open the URL above if the browser did not open. Press Ctrl+C to stop.');
+    expect(existsSync(sessionsDirectory)).toBe(false);
+  } finally {
+    await stopSessionCli(running);
     await repository.cleanup();
   }
 });
