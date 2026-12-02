@@ -553,6 +553,51 @@ test('packaged inline comment threads: delete with Undo, and delete-expiry sends
   }
 });
 
+test('packaged inline comment threads: a threadHasReplies delete refusal restores the hidden comment (standalone single-pane session)', async ({ browser }) => {
+  const fixture = await createGitFixture();
+  await fixture.write('src/notes.ts', [
+    'export const noteOne = 1;',
+    '',
+  ].join('\n'));
+  const running = startGeneratedStandaloneCli(fixture, ['src/notes.ts']);
+  try {
+    const url = await waitForLoopbackUrl(running);
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openGeneratedStandaloneReview(page, url, 1);
+
+    await activateSinglePaneLine(page, 'head', 'export const noteOne = 1;', 1);
+    const commentId = await addComment(page, 'Has a reply racing the delete.');
+
+    // Simulates the server refusing a delete because an agent reply landed during the
+    // 5s Undo window (D-11) — Phase 27 wires the real agent route; here the developer
+    // route's response is intercepted to prove the client-side race handling alone.
+    await page.route('**/api/draft/mutations', async (route) => {
+      const body = route.request().postDataJSON() as { type: string; commentId?: string };
+      if (body.type === 'deleteComment' && body.commentId === commentId) {
+        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ kind: 'threadHasReplies' }) });
+        return;
+      }
+      await route.continue();
+    });
+
+    const thread = threadLocator(page, commentId);
+    await thread.getByRole('button', { name: 'Delete thread' }).click();
+    await expect(thread).toHaveCount(0);
+    await page.waitForTimeout(5_500);
+
+    await expect(thread).toBeVisible();
+    await expect(page.locator('.visually-hidden[aria-live="polite"]')).toHaveText(
+      'Comment has a reply from the agent and cannot be deleted. Resolve the thread instead.',
+    );
+
+    await page.close();
+  } finally {
+    await stopGeneratedCli(running);
+    await fixture.cleanup();
+  }
+});
+
 test('packaged inline comment threads: deleting a second thread within the first\'s 5s Undo window keeps both pending deletes independently undoable (standalone single-pane session)', async ({ browser }) => {
   // Regression for a Phase 23 code-review finding (WR-01, 23-REVIEW.md): a single
   // `activeUndo` ref meant deleting thread B while thread A's Undo toast was still

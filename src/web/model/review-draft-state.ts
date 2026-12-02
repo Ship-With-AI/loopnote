@@ -15,7 +15,7 @@ export type ReviewCanonicalDraft = Readonly<{
   comments: readonly ReviewCommentProjection[];
 }>;
 
-export type ReviewPendingOperation = 'summary' | 'comment' | 'add' | 'delete' | 'resolve' | 'reopen';
+export type ReviewPendingOperation = 'summary' | 'comment' | 'add' | 'delete' | 'resolve' | 'reopen' | 'reply';
 
 export type ReviewExportState = Readonly<{
   pending: boolean;

@@ -784,6 +784,7 @@ function mutationOperation(request: DraftMutationRequest): ReviewPendingOperatio
     case 'resolveComment': return 'resolve';
     case 'reopenComment': return 'reopen';
     case 'addComment': return 'add';
+    case 'addReply': return 'reply';
   }
 }
 
@@ -826,6 +827,15 @@ function mutateReview(request: DraftMutationRequest, successfulBuffer?: 'summary
       latestConflictDraft = result.latest;
       reviewState?.conflict(reviewCanonical(result.latest), request.expectedRevision);
       refreshReviewSnapshot();
+      return;
+    }
+    if (result.kind === 'threadHasReplies' && request.type === 'deleteComment') {
+      const next = new Set(locallyHiddenCommentIds.value);
+      next.delete(request.commentId);
+      locallyHiddenCommentIds.value = next;
+      reviewState?.fail();
+      refreshReviewSnapshot();
+      announce('Comment has a reply from the agent and cannot be deleted. Resolve the thread instead.');
       return;
     }
     reviewFailure.value = mutationFailure(request);
