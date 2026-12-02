@@ -33,7 +33,7 @@ this repo's Phase 30 only prepares the skill's source change.
 ## Phases
 
 - [x] **Phase 26: Reply Data Model & Draft Mutation** - Comments gain a durable, ordered reply thread with explicit resolve/reopen/delete legality rules.
-- [ ] **Phase 27: Agent Capability & Session Discovery** - A narrowly-scoped agent credential and session descriptor let a second CLI process reach an opted-in session.
+- [x] **Phase 27: Agent Capability & Session Discovery** - A narrowly-scoped agent credential and session descriptor let a second CLI process reach an opted-in session. (completed 2026-12-02)
 - [ ] **Phase 28: Wait/Reply Protocol & Delivery Queue** - `loopnote wait`/`loopnote reply` deliver and answer new comments through a bounded, cursor-based long poll.
 - [ ] **Phase 29: Conversation UI** - The developer sees and replies to the agent live inside the workbench, with authorship, timing, and unread state visible.
 - [ ] **Phase 30: Export V7, Markdown & Skill Integration** - Finish produces a full conversation export and the marketplace skill drives the wait→reply loop across runtimes.
@@ -114,7 +114,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 26. Reply Data Model & Draft Mutation | 1/1 | Complete | 2026-12-02 |
-| 27. Agent Capability & Session Discovery | 0/TBD | Not started | - |
+| 27. Agent Capability & Session Discovery | 4/4 | Complete    | 2026-12-02 |
 | 28. Wait/Reply Protocol & Delivery Queue | 0/TBD | Not started | - |
 | 29. Conversation UI | 0/TBD | Not started | - |
 | 30. Export V7, Markdown & Skill Integration | 0/TBD | Not started | - |

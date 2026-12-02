@@ -21,12 +21,12 @@ Research: `.planning/research/SUMMARY.md`. IDs continue each category's numberin
 ### Agent Presence & Authority
 
 - [ ] **AGENT-10**: The developer can see whether the agent is listening (when it last checked for comments) and which threads are waiting for an agent answer.
-- [ ] **AGENT-11**: The agent can only post replies: requests made with the agent credential to create, edit, delete, resolve, or reopen comments, or to change the summary or Finish, are rejected by the server.
-- [ ] **AGENT-12**: The agent credential is distinct from the browser session token — each is rejected on the other's routes — and it never appears in process arguments, URLs, stderr, or logs.
+- [x] **AGENT-11**: The agent can only post replies: requests made with the agent credential to create, edit, delete, resolve, or reopen comments, or to change the summary or Finish, are rejected by the server.
+- [x] **AGENT-12**: The agent credential is distinct from the browser session token — each is rejected on the other's routes — and it never appears in process arguments, URLs, stderr, or logs.
 
 ### Conversation Protocol
 
-- [ ] **PROTO-01**: An agent opts into a conversation through a field on the stdin review request in any mode (revisions, patch, uncommitted, files); requests without it behave exactly as in 2.2 (one-shot, same export versions), and interactive TTY launches are unchanged.
+- [x] **PROTO-01**: An agent opts into a conversation through a field on the stdin review request in any mode (revisions, patch, uncommitted, files); requests without it behave exactly as in 2.2 (one-shot, same export versions), and interactive TTY launches are unchanged.
 - [ ] **PROTO-02**: `loopnote wait`, run from the reviewed repository, returns every developer comment and reply created since a given cursor — each with its thread history, file path, anchor lines, and code excerpt — plus a new cursor.
 - [ ] **PROTO-03**: `loopnote wait` returns a successful "nothing new" result carrying the unchanged cursor when its caller-chosen timeout elapses (the default fits inside a 2-minute tool-call limit); repeated calls with a cursor never lose or duplicate an event.
 - [ ] **PROTO-04**: `loopnote reply <thread>` posts the agent's answer, read from stdin or a file, to that thread and reports the accepted reply.
@@ -74,9 +74,9 @@ Which phases cover which requirements. Filled by the roadmap.
 |-------------|-------|--------|
 | THREAD-15 | Phase 26 | Complete |
 | THREAD-16 | Phase 26 | Complete |
-| AGENT-11 | Phase 27 | Pending |
-| AGENT-12 | Phase 27 | Pending |
-| PROTO-01 | Phase 27 | Pending |
+| AGENT-11 | Phase 27 | Complete |
+| AGENT-12 | Phase 27 | Complete |
+| PROTO-01 | Phase 27 | Complete |
 | PROTO-02 | Phase 28 | Pending |
 | PROTO-03 | Phase 28 | Pending |
 | PROTO-04 | Phase 28 | Pending |

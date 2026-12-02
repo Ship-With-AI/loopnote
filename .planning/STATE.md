@@ -2,15 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v2.3
 milestone_name: Code Conversations
-status: in_progress
-last_updated: "2026-12-02T21:10:00.000Z"
+current_phase: 28
+current_phase_name: Wait/Reply Protocol & Delivery Queue
+status: executing
+stopped_at: Phase 27 complete, ready to execute Phase 28
+last_updated: "2026-12-02T22:46:18.305Z"
 last_activity: 2026-12-02
+last_activity_desc: Phase 27 complete, transitioned to Phase 28
+state_head: b42f327bdfc88186a1b454895b18b84e58469570
 progress:
   total_phases: 5
-  completed_phases: 1
-  total_plans: 1
-  completed_plans: 1
-  percent: 20
+  completed_phases: 2
+  total_plans: 9
+  completed_plans: 5
+  percent: 40
 ---
 
 # Project State
@@ -24,12 +29,12 @@ See: .planning/PROJECT.md (updated 2026-12-02)
 
 ## Current Position
 
-Phase: 26 of 30 (Reply Data Model & Draft Mutation) — Complete
-Plan: 1 of 1 (26-01)
-Status: Phase 26 complete (verified, secured, reviewed clean). Next: plan Phase 27.
-Last activity: 2026-12-02 — Phase 26 executed end to end: reply schema/mutation/store/route wiring, client delete-race fix, full Vitest gate green (95 files/1022 tests), Playwright `inline-comment-threads.spec.ts` green, VERIFICATION passed, SECURITY secured, REVIEW clean.
+Phase: 28 of 30 (Wait/Reply Protocol & Delivery Queue)
+Plan: Not started
+Status: Ready to execute
+Last activity: 2026-12-02 — Phase 27 complete, transitioned to Phase 28
 
-Progress: [██░░░░░░░░] 20%
+Progress: [████░░░░░░] 40%
 
 
 ## Performance Metrics
@@ -322,7 +327,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-12-02
-Stopped at: v2.3 Code Conversations roadmap created (Phases 26–30, 22/22 requirements mapped); Phase 26 ready to plan
+Stopped at: Phase 27 complete, ready to execute Phase 28
 Resume file: None
 
 ## Operator Next Steps
