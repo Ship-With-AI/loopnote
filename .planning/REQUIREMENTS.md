@@ -72,11 +72,33 @@ Which phases cover which requirements. Filled by the roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| THREAD-15 | Phase 26 | Pending |
+| THREAD-16 | Phase 26 | Pending |
+| AGENT-11 | Phase 27 | Pending |
+| AGENT-12 | Phase 27 | Pending |
+| PROTO-01 | Phase 27 | Pending |
+| PROTO-02 | Phase 28 | Pending |
+| PROTO-03 | Phase 28 | Pending |
+| PROTO-04 | Phase 28 | Pending |
+| PROTO-05 | Phase 28 | Pending |
+| PROTO-06 | Phase 28 | Pending |
+| THREAD-10 | Phase 29 | Pending |
+| THREAD-11 | Phase 29 | Pending |
+| THREAD-12 | Phase 29 | Pending |
+| THREAD-13 | Phase 29 | Pending |
+| THREAD-14 | Phase 29 | Pending |
+| AGENT-10 | Phase 29 | Pending |
+| EXP-09 | Phase 30 | Pending |
+| EXP-10 | Phase 30 | Pending |
+| EXP-11 | Phase 30 | Pending |
+| SKL-05 | Phase 30 | Pending |
+| SKL-06 | Phase 30 | Pending |
+| SKL-07 | Phase 30 | Pending |
 
 **Coverage:**
 - v2.3 requirements: 22 total
-- Mapped to phases: 0
-- Unmapped: 22 ⚠️
+- Mapped to phases: 22
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-02*

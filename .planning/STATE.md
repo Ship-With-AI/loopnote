@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-12-02T18:21:00.063Z"
 last_activity: 2026-12-02
 progress:
-  total_phases: 0
+  total_phases: 5
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,14 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-02)
 
 **Core value:** A developer can accurately review repository-grounded changes chosen by a developer or coding agent and return precise, drift-detectable feedback the agent can act on.
-**Current focus:** v2.3 Code Conversations — defining requirements (agent replies inside comment threads for agent-launched sessions).
+**Current focus:** v2.3 Code Conversations — Phase 26 Reply Data Model & Draft Mutation (ready to plan).
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-12-02 — Milestone v2.3 started
+Phase: 26 of 30 (Reply Data Model & Draft Mutation)
+Plan: — of TBD
+Status: Ready to plan
+Last activity: 2026-12-02 — Roadmap created: 5 phases (26–30), 22/22 requirements mapped
+
+Progress: [░░░░░░░░░░] 0%
 
 
 ## Performance Metrics
@@ -274,6 +276,7 @@ None yet.
 - 2026-10-30: Created v2.0 Artifact Review roadmap — Phases 13–18 (continuing from v1.6's Phase 12), coarse-granularity consolidation of research's suggested 8-phase structure into 6: 13 Single-Pane File Rendering, 14 Uncommitted Source Review & Frozen Snapshots, 15 Standalone File Review, 16 Rendered Markdown Preview, 17 Agent Protocol Extension & Marketplace Skill, 18 Product Repositioning Copy (last). 30/30 v2.0 requirements mapped, zero orphans; Phases 14, 15, 17 flagged for deeper research during planning per `research/SUMMARY.md`.
 - Phase 17.1 inserted after Phase 17: Full project rename (new name TBD): npm package, CLI command, .cumpa/ state dir with migration, request kind, GitHub repo, marketplace skill; before Phase 18 copy
 - Phase 25.1 inserted after Phase 25: Refresh Session Resync: v2.1 audit blocker — performRefresh() never re-syncs session.value; RefreshSummaryPanel select-file path/fileId mismatch (pre-existing since v2.0 Phase 14, required by IDENT-04/SHELL-05) (URGENT)
+- 2026-12-02: Created v2.3 Code Conversations roadmap — Phases 26–30 (continuing from v2.1's Phase 25.1), coarse-granularity 5-phase structure per `research/SUMMARY.md`: 26 Reply Data Model & Draft Mutation, 27 Agent Capability & Session Discovery, 28 Wait/Reply Protocol & Delivery Queue, 29 Conversation UI, 30 Export V7/Markdown/Skill Integration (last). 22/22 v2.3 requirements mapped, zero orphans; Phases 27 (multi-session disambiguation) and 28 (long-poll abort/timeout semantics) flagged for deeper research during planning. The marketplace skill (Phase 30) lives in the separate `shipwithai-skills` repository with its own publication step.
 
 ### Quick Tasks Completed
 
@@ -319,11 +322,11 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-12-02
-Stopped at: Milestone v2.3 Code Conversations started; research and requirements in progress
+Stopped at: v2.3 Code Conversations roadmap created (Phases 26–30, 22/22 requirements mapped); Phase 26 ready to plan
 Resume file: None
 
 ## Operator Next Steps
 
-- Milestone v2.3 Code Conversations is being defined through `/gsd:new-milestone`; next is research → requirements → roadmap.
+- v2.3 Code Conversations roadmap is approved-pending; next is `/gsd:plan-phase 26` (Reply Data Model & Draft Mutation).
 - v2.1 evidence lives under `.planning/milestones/v2.1-*`; the original untracked phase `.gitkeep` remains untouched and is not an active plan.
 - npm 2.2.0 is published and verified; temporary release transports are revoked. Release-receipt updates remain local unless separately authorized for pushing.
