@@ -18,6 +18,7 @@ import {
   CommentIdSchema,
   DraftComparisonSchema,
   DurableAnchorV1Schema,
+  ReplyIdSchema,
   RevisionSchema,
   ReviewDraftV1Schema,
   SummaryMarkdownSchema,
@@ -72,6 +73,13 @@ export const DraftMutationRequestSchema = z
       type: z.literal('setSummary'),
       expectedRevision: RevisionSchema,
       markdown: SummaryMarkdownSchema,
+    }),
+    z.strictObject({
+      type: z.literal('addReply'),
+      expectedRevision: RevisionSchema,
+      commentId: CommentIdSchema,
+      replyId: ReplyIdSchema,
+      body: CommentBodySchema,
     }),
   ])
   .readonly();
@@ -182,6 +190,9 @@ export const DraftMutationFailureSchema = z
     z.strictObject({ kind: z.literal('invalidTarget') }),
     z.strictObject({ kind: z.literal('illegalTransition') }),
     z.strictObject({ kind: z.literal('persistenceFailure') }),
+    z.strictObject({ kind: z.literal('threadHasReplies') }),
+    z.strictObject({ kind: z.literal('replyLimitExceeded') }),
+    z.strictObject({ kind: z.literal('conversationUnavailable') }),
     z.strictObject({ kind: z.literal('readOnly'), load: DraftReadOnlyLoadSchema }),
   ])
   .readonly();
