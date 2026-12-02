@@ -4,8 +4,8 @@ audited: 2026-12-02
 status: secured
 asvs_level: 1
 blocking_threshold: high
-threats_total: 23
-threats_closed: 23
+threats_total: 24
+threats_closed: 24
 threats_open: 0
 unregistered_flags: 0
 ---
@@ -19,16 +19,24 @@ unregistered_flags: 0
 > execution. Every claim below is re-derived directly from `git diff
 > e603ba6..HEAD -- src tests`, not copied from the plans' mitigation-plan prose.
 
+> **Addendum (2026-12-02):** An independent code review (`27-REVIEW.md`) found CR-01 —
+> the session descriptor **writer** had no symlink defense on `.loopnote/sessions`,
+> unlike the reader. Fixed in `d5d060b`. Added as `T-27-23` below; this audit's
+> verdict and counts are updated accordingly. See "Audit Miss — Why the Original
+> Pass Closed T-27-08 Over This Gap" below for why the original pass did not catch
+> it.
+
 ## Verdict
 
-**SECURED.** All 23 declared threat rows (22 numbered IDs plus one deduplicated
-`T-27-SC` supply-chain row shared across the four plans) close against the code as
-implemented. No open finding at or above the `high` blocking threshold — in fact no
-open finding at any severity. ASVS L1 depth was exceeded in practice: every
-`mitigate` disposition was traced to the exact file:line implementing it (not just
-grepped for a keyword), and the two `accept` dispositions are backed by the
-rationale already recorded in the plan's `mitigation_plan` column, now carried into
-the Accepted Risks Log below.
+**SECURED.** All 24 declared threat rows (22 numbered plan-authored IDs, one
+deduplicated `T-27-SC` supply-chain row, and one addendum row `T-27-23` added after
+an independent code review found a writer-side gap) close against the code as it
+stands after the review-fix commit. No open finding at or above the `high`
+blocking threshold — in fact no open finding at any severity. ASVS L1 depth was
+exceeded in practice: every `mitigate` disposition was traced to the exact
+file:line implementing it (not just grepped for a keyword), and the three `accept`
+dispositions (including the fix's own documented residual risk) are backed by
+explicit rationale, carried into the Accepted Risks Log below.
 
 ## Threat Verification
 
@@ -56,6 +64,7 @@ the Accepted Risks Log below.
 | T-27-20 | CLOSED | Elevation of privilege | critical | mitigate | Real spawned-process e2e: agent token → 200 on agent route, 401 on the developer mutation route; browser token → 401 on agent route. |
 | T-27-21 | CLOSED | Spoofing | medium | mitigate | Real e2e asserts the route's returned `sessionId` equals the descriptor's. |
 | T-27-22 | CLOSED | Information disclosure | medium | mitigate | Real e2e asserts the descriptor file is gone after a signalled shutdown. |
+| T-27-23 | CLOSED | Tampering | high | mitigate | Writer-side `lstat`/symlink/owner gate (`inspectManagedDirectory`) now runs before `mkdir`, with a post-`mkdir` dev/ino identity re-check and `O_NOFOLLOW` on the temp-file open — fixed in `d5d060b` after CR-01 (`27-REVIEW.md`). |
 | T-27-SC | CLOSED | Tampering | high | mitigate | Not triggered — `git diff e603ba6..HEAD -- package.json package-lock.json` is empty; no package installed by any of the 4 plans. |
 
 ### T-27-01 — Agent/browser classifier totality over `/api/*`
@@ -254,6 +263,91 @@ before and after a `SIGINT` exit never contains the agent token (`:1551-1561`,
 T-27-19); the route's `sessionId` matches the descriptor's (`:1523-1527`, T-27-21);
 and the descriptor file is gone after exit (`:1563`, T-27-22).
 
+### T-27-23 — (CR-01 addendum, fixed in `d5d060b`) Writer-side symlink/TOCTOU gate on the sessions directory
+
+**Pre-fix gap (as audited originally, incorrectly closed):** `writeSessionDescriptor`
+called `fileSystem.mkdir(sessionsDirectory, 0o700)` (→ `fs.mkdir(path, { recursive:
+true, mode })`) with no `lstat`/symlink check beforehand. Node's recursive `mkdir`
+resolves an *existing* path via `stat` (which follows symlinks) and treats it as
+"already there" — it never notices the path is a symlink. The following `open
+(temporaryPath, 'wx', mode)` and `link()` then transparently followed that symlink,
+so a locally pre-planted `.loopnote/sessions` symlink (or a symlinked `.loopnote/`
+itself, on a fresh repository) redirected the atomic write — including the raw
+`agentToken` — into an attacker-controlled directory. `27-REVIEW.md:50-80` (CR-01)
+reproduces this directly; `27-REVIEW-FIX.md:70` confirms both new regression tests
+failed red against the pre-fix source exactly as reported.
+
+**Fix (commit `d5d060b`):** `src/server/session-descriptor.ts:129-151`
+(`inspectManagedDirectory`) is now the single shared definition of a trusted
+managed directory — it `lstat`s the path and throws `SessionDescriptorError` for
+anything that is a symlink, a non-directory, or foreign-owned (plus, when
+`ownerOnlyMode`, anything with group/other bits set), returning the directory's
+`{dev, ino}` identity otherwise. `createTrustedSessionsDirectory`
+(`:203-226`) calls it on both `.loopnote/` and `.loopnote/sessions/` *before*
+`mkdir`, re-calls it *after* `mkdir` and rejects if either component's identity
+changed, then `confirmDirectoryIdentity` (`:168-189`) opens the sessions directory
+with `O_DIRECTORY | O_NOFOLLOW` and compares the live handle's `dev`/`ino` against
+the gated identity. The temp-file `open()` itself now uses `O_WRONLY | O_CREAT |
+O_EXCL | O_NOFOLLOW` instead of the `'wx'` shortcut (`session-descriptor.ts:52-57`),
+and `syncDirectory` opens with `O_DIRECTORY | O_NOFOLLOW` too (`:65-73`), so a
+directory swapped for a symlink mid-write fails closed instead of being followed.
+The reader's `sessionsDirectoryIsTrusted` is now a thin wrapper over the same
+`inspectManagedDirectory` call (`:155-161`), so writer and reader share one rule
+and cannot drift apart again. Every refusal throws a fixed-string
+`SessionDescriptorError` with no descriptor bytes interpolated.
+
+**Regression evidence:** `tests/api/session-descriptor.test.ts` (per
+`27-REVIEW-FIX.md:51-56`) asserts a symlinked `sessions/`, a symlinked
+`.loopnote/`, a 0755 `sessions/`, and a foreign-owned `sessions/` are all rejected
+with nothing written at the target and no token in the error message; an existing
+0700 `sessions/` still writes and reads back normally. `tests/cli/request.test.ts`
+adds the missing fail-closed case: a refused write ends the session with
+`setExitStatus(1)`, no URL/session line on stderr, no stdout bytes, no browser
+launch.
+
+**Residual risk (documented by the fix itself, not eliminated — see Accepted Risks
+Log, `AR-27-03`):** Node exposes no `openat`; the temp-file create, `link()`, and
+directory fsync still resolve `.loopnote/sessions` by path. The gate plus the
+identity re-check plus `O_NOFOLLOW` narrow the exploitable window from "the whole
+write" to the gap between individual syscalls, and any *symlink* swapped into that
+window is now caught (`ELOOP` on `O_NOFOLLOW`, or an identity mismatch). An
+attacker able to rename a **real** directory into place inside that exact window
+is still not detectable without `*at()`-relative APIs (`session-descriptor.ts:198-
+201`). This requires local write access to the repository tree plus a precisely
+timed syscall-level race — rated **low**, non-blocking against the `high`
+threshold.
+
+## Audit Miss — Why the Original Pass Closed T-27-08 Over This Gap
+
+The original audit (this document, pre-addendum) verified the **reader**'s
+`sessionsDirectoryIsTrusted` symlink/owner/mode gate directly and verified the
+**file**-level exclusive-create (`link()` → `EEXIST`) on the write path, then
+treated T-27-08 ("Tampering | Symlink or TOCTOU substitution at the descriptor
+path") as closed on the strength of those two checks plus the plan's own
+mitigation-plan prose: *"`lstat` plus symlink and non-regular-file refusal before
+any read; exclusive-create on write so an existing path is never clobbered."* That
+sentence is true of the *file* (the exclusive `link()` publish genuinely cannot
+clobber an existing canonical path) but was read as if it also covered the
+*directory* the file lives in — it does not. The audit never independently traced
+what `fileSystem.mkdir(sessionsDirectory, 0o700)` does when `sessionsDirectory`
+already exists as a symlink, and never asked whether the writer had a directory-
+level `lstat` gate symmetric to the reader's. It does not: `mkdir(…, {recursive:
+true})` resolves an existing path via `stat` (symlink-following) and silently
+no-ops. Because the reader's defense and the file-level exclusivity were both
+real and both verified, the audit mistook "the two defenses I checked are solid"
+for "the directory-creation step between them is also solid" — a boundary it never
+actually opened the source to look at.
+
+**Lesson for future audits of this codebase (and any `mkdir(…, {recursive:
+true})` call on an attacker-writable path in general):** a writer that creates a
+directory on an attacker-reachable path needs its own `lstat`-before-`mkdir`
+symlink/owner check, independent of any check the *reader* of that same directory
+performs later. Recursive `mkdir` treats an existing symlinked path as "nothing to
+do," not as a refusal condition — grepping for "the reader checks it" or trusting
+mitigation-plan prose that bundles file- and directory-level claims together is
+not sufficient; the writer's own directory-creation call site must be traced
+line-by-line against a pre-planted symlink, exactly as the code reviewer did.
+
 ### T-27-SC — Supply chain (all 4 plans, not triggered)
 
 `git diff e603ba6..HEAD -- package.json package-lock.json` is empty — no plan in
@@ -271,12 +365,14 @@ None. No `## Threat Flags` heading exists in any of `27-01-SUMMARY.md` through
 |---|---|---|---|---|
 | AR-27-01 | T-27-12 | Unreadable/unparsable session descriptors are skipped silently and left on disk for their owner; the worst case is "no session detected" (fail-closed to the safe default), not a crash, hang, or false-positive match. Logging or surfacing the refusal would itself risk leaking descriptor-path or ownership information to an unprivileged caller. | gsd-security-auditor (Secure27), per plan-authored disposition in `27-02-PLAN.md` | 2026-12-02 |
 | AR-27-02 | T-27-18 | The session-descriptor directory is always rooted at the per-mode repository root already resolved and trusted (via `discoverGitRepository`) for every other file operation in the session (draft store, exports); this phase introduces no new, less-trusted source for that root. | gsd-security-auditor (Secure27), per plan-authored disposition in `27-03-PLAN.md` | 2026-12-02 |
+| AR-27-03 | T-27-23 | Node exposes no `openat`; `writeSessionDescriptor`'s temp-file create, `link()` publish, and directory fsync still resolve `.loopnote/sessions` by path rather than by a directory-relative handle. The pre-/post-`mkdir` dev/ino identity gate plus `O_NOFOLLOW` close the *symlink* variant of the race; only a real-directory rename timed into the exact gap between two syscalls remains undetectable, and that requires local write access to the repository tree plus a precisely-won race. Documented in `27-REVIEW-FIX.md` ("Residual risk") and `session-descriptor.ts:198-201`. | gsd-security-auditor (Secure27), per fix-documented residual risk in `27-REVIEW-FIX.md` | 2026-12-02 |
 
 ## Security Audit Trail
 
 | Audit Date | Threats Total | Closed | Open | Run By |
 |---|---|---|---|---|
 | 2026-12-02 | 23 | 23 | 0 | gsd-security-auditor (Secure27) |
+| 2026-12-02 (addendum) | 24 | 24 | 0 | gsd-security-auditor (Secure27) — CR-01 addendum after independent code review (`27-REVIEW.md`, fix `d5d060b`) |
 
 ## Scoped Verification
 
@@ -290,6 +386,9 @@ e603ba6..HEAD -- package.json package-lock.json` for the supply-chain check. No
 test suite was re-run as part of this audit (code-presence/placement verification
 only, matching ASVS L1 scope); each plan's own `<verification>` block records the
 focused `vitest`/`playwright` commands and their expected zero-exit results.
+Additionally for this addendum: `27-REVIEW.md` and `27-REVIEW-FIX.md`, plus `git
+show d5d060b` and the current `src/server/session-descriptor.ts`, were read
+directly for the CR-01 fix evidence above.
 
 ## Sign-Off
 
