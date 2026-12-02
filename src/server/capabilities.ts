@@ -37,6 +37,7 @@ import {
   type ConversationCoordinator,
   type HydrateThreadsPort,
 } from './conversation.js';
+import { buildAnchorExcerpt } from './anchor-excerpt.js';
 import {
   buildDurableAnchor,
   verifyDurableAnchor,
@@ -388,7 +389,10 @@ async function isCompleteExportDirectory(path: string): Promise<boolean> {
   }
 }
 
-function createThreadHydrator(draftStore: DraftStore): HydrateThreadsPort {
+function createThreadHydrator(
+  draftStore: DraftStore,
+  readAnchorSide: (anchor: DurableAnchorV1) => Promise<Readonly<{ readonly text: string }> | undefined>,
+): HydrateThreadsPort {
   return async (commentIds) => {
     const state = await draftStore.loadState();
     const comments = state.kind === 'current' ? state.draft.comments : [];
@@ -396,6 +400,12 @@ function createThreadHydrator(draftStore: DraftStore): HydrateThreadsPort {
     for (const id of commentIds) {
       const comment = comments.find((candidate) => candidate.id === id);
       if (comment === undefined) continue;
+      const side = await readAnchorSide(comment.anchor);
+      const excerpt = side === undefined ? undefined : buildAnchorExcerpt({
+        text: side.text,
+        line: comment.anchor.line,
+        ...(comment.anchor.endLine === undefined ? {} : { endLine: comment.anchor.endLine }),
+      });
       result.set(id, ConversationThreadSchema.parse({
         commentId: comment.id,
         state: comment.state,
@@ -407,6 +417,7 @@ function createThreadHydrator(draftStore: DraftStore): HydrateThreadsPort {
         line: comment.anchor.line,
         ...(comment.anchor.endLine === undefined ? {} : { endLine: comment.anchor.endLine }),
         replies: comment.replies ?? [],
+        ...(excerpt === undefined ? {} : { excerpt }),
       }));
     }
     return result;
@@ -450,10 +461,6 @@ export function createCapabilityRegistry(
   const selectorDriftObserver =
     options.selectorDriftObserver ?? createSelectorDriftObserver(comparison);
   const acknowledgements = new Map<string, string>();
-  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
-    hydrateThreads: createThreadHydrator(draftStore),
-    isTerminal: conversationIsTerminal(options),
-  });
 
 
 
@@ -502,30 +509,43 @@ export function createCapabilityRegistry(
     }),
   });
 
-  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+  const readAnchorSide = async (
+    anchor: DurableAnchorV1,
+  ): Promise<Readonly<{ readonly text: string; readonly path: NonNullable<ChangedFile['oldPath']> }> | undefined> => {
     for (const file of frozenFilesByCapability.values()) {
       const path = anchor.side === 'base' ? file.oldPath : file.newPath;
       const blobOid = anchor.side === 'base' ? file.oldBlobOid : file.newBlobOid;
       const mode = anchor.side === 'base' ? file.oldMode : file.newMode;
       if (file.availability.kind !== 'text' || path === undefined || path.bytesBase64url !== anchor.path.bytesBase64url || blobOid !== anchor.blobOid) continue;
       const side = await readSide(reader, path, blobOid, mode);
-      if (side === undefined || !side.exists) return { state: 'orphaned', reason: 'anchor-unavailable' };
-      try {
-        return verifyDurableAnchor(anchor, buildDurableAnchor({
-          path: side.path,
-          safeDisplayPath: side.path.display,
-          side: anchor.side,
-          blobOid: side.blobOid,
-          line: anchor.line,
-          endLine: anchor.endLine,
-          text: side.text,
-        }));
-      } catch {
-        return { state: 'orphaned', reason: 'anchor-unavailable' };
-      }
+      if (side === undefined || !side.exists) return undefined;
+      return { text: side.text, path: side.path };
     }
-    return { state: 'orphaned', reason: 'anchor-unavailable' };
+    return undefined;
   };
+
+  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+    const side = await readAnchorSide(anchor);
+    if (side === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
+    try {
+      return verifyDurableAnchor(anchor, buildDurableAnchor({
+        path: side.path,
+        safeDisplayPath: side.path.display,
+        side: anchor.side,
+        blobOid: anchor.blobOid,
+        line: anchor.line,
+        endLine: anchor.endLine,
+        text: side.text,
+      }));
+    } catch {
+      return { state: 'orphaned', reason: 'anchor-unavailable' };
+    }
+  };
+
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const attachedCompletion = options.attachedCompletion === undefined ? undefined : {
     status: () => options.attachedCompletion!.coordinator.status(),
@@ -820,35 +840,43 @@ export async function createExactPatchCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
-  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
-    hydrateThreads: createThreadHydrator(draftStore),
-    isTerminal: conversationIsTerminal(options),
-  });
-
-  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+  const readAnchorSide = async (
+    anchor: DurableAnchorV1,
+  ): Promise<Readonly<{ readonly text: string; readonly path: NonNullable<ChangedFile['oldPath']> }> | undefined> => {
     const file = (await snapshot.files()).find((candidate) => {
       const path = anchor.side === 'base' ? candidate.oldPath : candidate.newPath;
       const blobOid = anchor.side === 'base' ? candidate.oldBlobOid : candidate.newBlobOid;
       return path?.bytesBase64url === anchor.path.bytesBase64url && blobOid === anchor.blobOid;
     });
-    if (file === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
+    if (file === undefined) return undefined;
     const content = await snapshot.readContent(file.id);
     const bytes = anchor.side === 'base' ? content?.preimage : content?.postimage;
     const path = anchor.side === 'base' ? file.oldPath : file.newPath;
-    if (bytes === undefined || path === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
+    if (bytes === undefined || path === undefined) return undefined;
+    return { text: strictTextDecoder.decode(bytes), path };
+  };
+
+  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+    const side = await readAnchorSide(anchor);
+    if (side === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
     return verifyDurableAnchor(
       anchor,
       buildDurableAnchor({
-        path,
-        safeDisplayPath: path.display,
+        path: side.path,
+        safeDisplayPath: side.path.display,
         side: anchor.side,
         blobOid: anchor.blobOid,
         line: anchor.line,
         endLine: anchor.endLine,
-        text: strictTextDecoder.decode(bytes),
+        text: side.text,
       }),
     );
   };
+
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const attachedCompletion = options.attachedCompletion === undefined ? undefined : {
     status: () => options.attachedCompletion!.coordinator.status(),
@@ -1109,37 +1137,45 @@ export async function createUncommittedCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
-  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
-    hydrateThreads: createThreadHydrator(draftStore),
-    isTerminal: conversationIsTerminal(options),
-  });
-
-  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+  const readAnchorSide = async (
+    anchor: DurableAnchorV1,
+  ): Promise<Readonly<{ readonly text: string; readonly path: NonNullable<ChangedFile['oldPath']> }> | undefined> => {
     const file = (await snapshot.files()).find((candidate) => {
       const path = anchor.side === 'base' ? candidate.oldPath : candidate.newPath;
       return path?.bytesBase64url === anchor.path.bytesBase64url;
     });
-    if (file === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
+    if (file === undefined) return undefined;
     const content = await snapshot.readContent(file.id);
     const bytes = anchor.side === 'base' ? content?.preimage : content?.postimage;
     const blobOid = anchor.side === 'base' ? content?.preimageBlobOid : content?.postimageBlobOid;
     const path = anchor.side === 'base' ? file.oldPath : file.newPath;
     if (bytes === undefined || path === undefined || blobOid === undefined || blobOid !== anchor.blobOid) {
-      return { state: 'orphaned', reason: 'anchor-unavailable' };
+      return undefined;
     }
+    return { text: strictTextDecoder.decode(bytes), path };
+  };
+
+  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+    const side = await readAnchorSide(anchor);
+    if (side === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
     return verifyDurableAnchor(
       anchor,
       buildDurableAnchor({
-        path,
-        safeDisplayPath: path.display,
+        path: side.path,
+        safeDisplayPath: side.path.display,
         side: anchor.side,
         blobOid: anchor.blobOid,
         line: anchor.line,
         endLine: anchor.endLine,
-        text: strictTextDecoder.decode(bytes),
+        text: side.text,
       }),
     );
   };
+
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const diskPathFor = (file: ChangedFile): string | undefined => {
     const path = file.newPath ?? file.oldPath;
@@ -1473,37 +1509,45 @@ export async function createStandaloneCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
-  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
-    hydrateThreads: createThreadHydrator(draftStore),
-    isTerminal: conversationIsTerminal(options),
-  });
-
-  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+  const readAnchorSide = async (
+    anchor: DurableAnchorV1,
+  ): Promise<Readonly<{ readonly text: string; readonly path: NonNullable<ChangedFile['oldPath']> }> | undefined> => {
     const file = (await snapshot.files()).find((candidate) => {
       const path = anchor.side === 'base' ? candidate.oldPath : candidate.newPath;
       return path?.bytesBase64url === anchor.path.bytesBase64url;
     });
-    if (file === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
+    if (file === undefined) return undefined;
     const content = await snapshot.readContent(file.id);
     const bytes = anchor.side === 'base' ? content?.preimage : content?.postimage;
     const blobOid = anchor.side === 'base' ? content?.preimageBlobOid : content?.postimageBlobOid;
     const path = anchor.side === 'base' ? file.oldPath : file.newPath;
     if (bytes === undefined || path === undefined || blobOid === undefined || blobOid !== anchor.blobOid) {
-      return { state: 'orphaned', reason: 'anchor-unavailable' };
+      return undefined;
     }
+    return { text: strictTextDecoder.decode(bytes), path };
+  };
+
+  const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
+    const side = await readAnchorSide(anchor);
+    if (side === undefined) return { state: 'orphaned', reason: 'anchor-unavailable' };
     return verifyDurableAnchor(
       anchor,
       buildDurableAnchor({
-        path,
-        safeDisplayPath: path.display,
+        path: side.path,
+        safeDisplayPath: side.path.display,
         side: anchor.side,
         blobOid: anchor.blobOid,
         line: anchor.line,
         endLine: anchor.endLine,
-        text: strictTextDecoder.decode(bytes),
+        text: side.text,
       }),
     );
   };
+
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const diskPathFor = (file: ChangedFile): string | undefined => {
     const path = file.newPath ?? file.oldPath;
