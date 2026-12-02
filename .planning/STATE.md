@@ -1,37 +1,34 @@
 ---
-gsd_state_version: 1.0
-milestone: v2.1
-milestone_name: Workbench Redesign
-current_phase: null
-status: complete
-stopped_at: npm 2.2.0 published and verified; no next milestone started
-last_updated: "2026-11-10T16:30:00+00:00"
-last_activity: 2026-11-10
-last_activity_desc: Quick task 261110-o9e published verified npm 2.2.0; temporary release transports revoked
+gsd_state_version: "1.0"
+milestone: v2.3
+milestone_name: Code Conversations
+status: planning
+last_updated: "2026-12-02T18:21:00.063Z"
+last_activity: 2026-12-02
 progress:
-  total_phases: 8
-  completed_phases: 8
-  total_plans: 53
-  completed_plans: 53
-  percent: 100
-current_phase_name: null
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-07)
+See: .planning/PROJECT.md (updated 2026-12-02)
 
 **Core value:** A developer can accurately review repository-grounded changes chosen by a developer or coding agent and return precise, drift-detectable feedback the agent can act on.
-**Current focus:** v2.1 milestone complete; `@shipwithai/loopnote@2.2.0` (rendered-Markdown reading improvements) published and independently verified. No next milestone is scoped or active.
+**Current focus:** v2.3 Code Conversations — defining requirements (agent replies inside comment threads for agent-launched sessions).
 
 ## Current Position
 
-Phase: None — completed milestone archived
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-10 — Completed quick task 261110-o9e: verified npm 2.2.0 publication from source 801b351 through CI run 42851300553/1
+Status: Defining requirements
+Last activity: 2026-12-02 — Milestone v2.3 started
+
 
 ## Performance Metrics
 
@@ -321,12 +318,12 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-11-10T16:30:00+00:00
-Stopped at: npm 2.2.0 published and verified; release receipt recorded, no next milestone started
+Last session: 2026-12-02
+Stopped at: Milestone v2.3 Code Conversations started; research and requirements in progress
 Resume file: None
 
 ## Operator Next Steps
 
-- Use `/gsd:new-milestone` only after explicit next-scope selection; no next milestone has started.
+- Milestone v2.3 Code Conversations is being defined through `/gsd:new-milestone`; next is research → requirements → roadmap.
 - v2.1 evidence lives under `.planning/milestones/v2.1-*`; the original untracked phase `.gitkeep` remains untouched and is not an active plan.
 - npm 2.2.0 is published and verified; temporary release transports are revoked. Release-receipt updates remain local unless separately authorized for pushing.

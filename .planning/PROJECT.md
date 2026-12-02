@@ -25,7 +25,7 @@ Known deferred at close (STATE.md Deferred Items): the terminal `r` refresh need
 human check (Phase 14), and multi-file `workingTreeChangedAfterFinalSnapshot.paths` lacks a
 test (Phase 17).
 
-**Completed milestone:** v2.1 Workbench Redesign on 2026-11-07: 8 phases, 53 plans, 45/45 requirements under the approved design interpretations. The accepted audit remains `tech_debt`, with no integration blocker; retained debt is explicit in the audit and STATE.md. Source closeout preceded separate operator authorization for the main/tag push and npm 2.1.0 publication. The milestone tag `v2.1` and package version `2.1.0` are distinct; no next milestone is scoped.
+**Completed milestone:** v2.1 Workbench Redesign on 2026-11-07: 8 phases, 53 plans, 45/45 requirements under the approved design interpretations. The accepted audit remains `tech_debt`, with no integration blocker; retained debt is explicit in the audit and STATE.md. Source closeout preceded separate operator authorization for the main/tag push and npm 2.1.0 publication. The milestone tag `v2.1` and package version `2.1.0` are distinct; the next milestone is v2.3 Code Conversations (see Current Milestone).
 
 <details>
 <summary>State at v1.6 / v1.5 close (2026-09-15)</summary>
@@ -84,6 +84,23 @@ within hours of being widened.
 
 </details>
 
+## Current Milestone: v2.3 Code Conversations
+
+**Goal:** In agent-launched sessions, every line comment the developer posts reaches the launching coding agent immediately; the agent answers inside the same thread, and the conversation continues until the developer resolves the thread or presses Finish.
+
+**Target features:**
+- Threaded replies authored by the developer or the agent, shown in inline Monaco threads and the Comments tab.
+- Immediate per-comment delivery: each saved comment or developer reply becomes available to the agent with no explicit send step.
+- Agent-side CLI subcommands against the running session: `loopnote wait` blocks until the next new comment or reply; `loopnote reply <thread>` posts an answer. Loopback-only and authenticated by a session capability.
+- Answer-only agent: no code edits during the conversation; the frozen review snapshot is unchanged.
+- Opt-in through the stdin review request; older agent requests keep the one-shot Finish flow and interactive launches are unchanged.
+- Finish still ends the session; the final export carries every conversation (new export version), backed by a reply-capable draft schema.
+- The marketplace `loopnote` skill drives the wait → reply loop for Claude Code, Codex, and OMP.
+
+**Reversal:** threaded replies, Out of Scope through v2.1, come into scope for agent conversations.
+
+**Compatibility:** additive within 2.x (package 2.3.0); the skill's `>=2.0.0 <3.0.0` range stays valid.
+
 ## Latest Completed Milestone: v2.1 Workbench Redesign
 
 **Goal:** Rebuild the browser review workspace as a VS Code-inspired workbench that gives the diff nearly all the space, keeping Loopnote's palette and every existing review, export, and support behaviour.
@@ -101,7 +118,7 @@ within hours of being widened.
 
 **Scope decisions (2026-11-04):** desktop only — layouts below 1050px may regress and are recorded as debt; drafts, the anchor model, V1–V6 exports, the agent stdin protocol, support flow, and all session kinds stay behaviourally unchanged.
 
-**Next milestone:** Not scoped. Replies, per-file viewed tracking, and layouts below 1050px remain deferred; choose future scope with `/gsd:new-milestone`.
+**Next milestone:** v2.3 Code Conversations (started 2026-12-02). Per-file viewed tracking and layouts below 1050px remain deferred.
 
 Candidates carried forward from v1.5 (still unscheduled):
 
@@ -303,7 +320,7 @@ Validated in v2.1 Workbench Redesign:
 
 ### Active
 
-No active milestone. Carried-forward candidates remain unscheduled until `/gsd:new-milestone` selects scope.
+v2.3 Code Conversations — requirements are defined in `REQUIREMENTS.md`.
 
 ### Out of Scope
 
@@ -311,7 +328,9 @@ No active milestone. Carried-forward candidates remain unscheduled until `/gsd:n
 - Posting reviews to GitHub, GitLab, or another forge — exported files remain the integration boundary.
 - Applying requested changes from inside the application — a separate coding agent consumes the export.
 - Image, notebook, binary diff rendering — Loopnote reviews text; Markdown has a rendered preview since v2.0 and Markdown images resolve through a path-safe route, while other unsupported files are identified but not rendered inline.
-- Full GitHub review mechanics such as replies, suggestion patches, approvals, pending-review submission, and persisted per-file viewed tracking — v2.1 restores inline comment lifecycle, not a new review/draft schema.
+- Full GitHub review mechanics such as suggestion patches, approvals, pending-review submission, and persisted per-file viewed tracking — threaded replies enter scope in v2.3 for agent conversations only.
+- Loopnote calling a language model itself — conversation replies come from the coding agent that launched the review; Loopnote stays model-free.
+- Agent code edits during a live conversation — v2.3 agents answer only; changes happen after Finish against the frozen snapshot.
 - Publishing credentials, confidential operational material, or content without publication rights — public-source release requires review of tracked content and history; destructive remediation needs separate approval.
 - Shipping TypeScript source, source maps, tests, planning files, or repository history in npm artifacts — consumers receive the compiled runtime-only distribution.
 
@@ -440,4 +459,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with the current product state and feedback.
 
 ---
-*Last updated: 2026-11-10 — npm 2.2.0 published and independently verified; v2.1 milestone debt retained*
+*Last updated: 2026-12-02 — milestone v2.3 Code Conversations started*
