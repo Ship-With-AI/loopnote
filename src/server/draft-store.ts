@@ -8,6 +8,7 @@ import {
   ReviewDraftV1Schema,
   RevisionSchema,
   type DraftMutation,
+  type ReplyAuthor,
   type ReviewDraftV1,
 } from '../contracts/draft.js';
 import type { DraftComparison as DraftComparisonContract } from '../contracts/draft.js';
@@ -105,6 +106,8 @@ export type DraftMutationResult =
     }>
   | Readonly<{ readonly kind: 'invalidTarget' }>
   | Readonly<{ readonly kind: 'illegalTransition' }>
+  | Readonly<{ readonly kind: 'threadHasReplies' }>
+  | Readonly<{ readonly kind: 'replyLimitExceeded' }>
   | Readonly<{ readonly kind: 'persistenceFailure' }>
   | Readonly<{ readonly kind: 'readOnly'; readonly load: Exclude<DraftLoadState, { readonly kind: 'missing' | 'current' }> }>;
 
@@ -131,7 +134,11 @@ export type DraftStore = Readonly<{
   readonly canonicalPath: string;
   load(): Promise<ReviewDraftV1>;
   loadState(): Promise<DraftLoadState>;
-  mutate(input: Readonly<{ readonly expectedRevision: number; readonly mutation: DraftStoreMutation }>): Promise<DraftMutationResult>;
+  mutate(input: Readonly<{
+    readonly expectedRevision: number;
+    readonly mutation: DraftStoreMutation;
+    readonly replyAuthor?: ReplyAuthor;
+  }>): Promise<DraftMutationResult>;
   settle<TPrepared, TResult>(
     expectedRevision: number,
     operation: DraftSettleOperation<TPrepared, TResult>,
@@ -335,7 +342,7 @@ export function createDraftStore(options: Readonly<{
             ? { ...input.mutation, commentId: `comment_${randomUUID()}` }
             : input.mutation,
         );
-        const applied = applyDraftMutation(current, mutation, new Date().toISOString());
+        const applied = applyDraftMutation(current, mutation, new Date().toISOString(), input.replyAuthor);
         if (applied.kind !== 'applied') {
           return applied;
         }
