@@ -2,7 +2,7 @@
 phase: 26-reply-data-model-draft-mutation
 verified: 2026-12-02
 status: passed
-score: 16/16 locked decisions implemented; 2/2 requirements accounted for
+score: 16/16 locked decisions implemented; 2/2 requirements satisfied; 3/3 roadmap success criteria met
 covered_files:
   - .planning/phases/26-reply-data-model-draft-mutation/26-01-PLAN.md
   - src/contracts/api.ts
@@ -16,74 +16,72 @@ covered_files:
 covered_digest: v4:sha256:b5f0f062a4d2c6d336d9e368f847afa32d093b51301e31dbfa2a32801cd9d04a
 ---
 
-# Phase 26 — Reply Data Model & Draft Mutation Verification
+# Phase 26 — Reply Data Model & Draft Mutation — Independent Verification
 
-## Goal verdict
+This is a from-scratch re-derivation against the actual diff (`git diff 7cee200..f3f3db3 -- src`), not a review of the prior agent's own `26-VERIFICATION.md`. Every truth below was checked against live code and re-run tests in this session.
 
-**Functional goal achieved.** A comment can hold a durable, ordered reply thread (`DraftReplySchema`); `addReply` exists in the mutation contract and reducer with the full resolve/reopen/delete/edit legality matrix from `26-CONTEXT.md`; the developer mutation route is wired end to end but stays rejected (`conversationUnavailable`) until a `conversationCapable` capability opt-in exists — which Phase 27 will supply. No visible UI was added beyond the one in-scope delete/Undo race fix (D-11).
+## Validation runs (this session)
 
-No UI-SPEC gate applies to this phase: `26-CONTEXT.md` states "this phase has no new visible UI beyond restoring a hidden comment on `threadHasReplies` (D-11)"; that one client change is covered below and in `tests/e2e/inline-comment-threads.spec.ts`, not a UI-SPEC/UI-REVIEW cycle. Human verification is **not applicable** for this phase.
+| Command | Result |
+|---|---|
+| `npx vitest run tests/unit/draft-mutations.test.ts tests/unit/draft-schema.test.ts tests/api/draft.test.ts tests/unit/review-export.test.ts` | PASS — 59 tests, 0 failures |
+| `npm run typecheck:tests` (`tsc` node + `vue-tsc` web) | PASS, exit 0 |
+| `npm run build:web` | PASS, exit 0 |
+| `npx playwright test tests/e2e/inline-comment-threads.spec.ts` | PASS — 7/7 |
 
-## Validation run
+## Roadmap success criteria (ROADMAP.md Phase 26)
 
-| Command | Result | Evidence |
-|---|---|---|
-| `npm run build:node` (`tsc --project tsconfig.json`) | PASS | Exited 0 — includes the exhaustive-switch `never` check over `DraftMutation` compiling clean. |
-| `npm run typecheck:web` (`vue-tsc --project tsconfig.web.json`) | PASS | Exited 0. |
-| `npm run typecheck:tests` | PASS | Both `typecheck:tests:node` and `typecheck:tests:web` exited 0. |
-| `npx vitest run --no-file-parallelism` | PASS | 95 test files, 1022 tests passed. 0 failures. (The known `token-contract.test.ts` Vite-dev-server-reload flake, documented in `STATE.md`, only reproduces under default file-parallelism and is avoided by this exact command.) |
-| `npm run build:web` then `npx playwright test tests/e2e/inline-comment-threads.spec.ts` | PASS | 7/7 Chromium tests passed, including the new `threadHasReplies` delete-race test and every pre-existing test in the file, unchanged. |
+1. **"Developer can resolve and reopen a comment thread that has replies, exactly as for a thread without replies."** VERIFIED — `resolveComment`/`reopenComment` cases in `mutate-draft.ts` are untouched by this phase's diff (no new guard added to them); `addReply`'s own reopen path (`mutate-draft.ts` `addReply` case) only fires for a developer reply to a resolved comment, leaving the existing resolve/reopen mutations exactly as they were for threads with or without replies.
+2. **"An agent reply to a resolved thread is accepted, the thread remains resolved, and it is flagged as having a new reply."** VERIFIED — `addReply` case: `if (candidate.state === 'resolved' && replyAuthor === 'developer') { reopen } else { keep state/resolvedAt, append reply }` — an agent reply on a resolved comment takes the `else` branch, preserving `state: 'resolved'`/`resolvedAt`, and the new reply's `createdAt` is `> resolvedAt`, which is the derivable "has new reply" flag per D-07 (no stored field; confirmed no new persisted property was added to `DraftCommentSchema` beyond `replies`). `tests/unit/draft-mutations.test.ts` line ~254 exercises exactly this ("Agent answers while resolved") and the suite passes.
+3. **"Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies still delete, with Undo, as today."** VERIFIED — `mutate-draft.ts` `deleteComment`/`editComment` cases both gain `if ((comment.replies?.length ?? 0) > 0) return { kind: 'threadHasReplies' }` ahead of the unchanged original body; `routes.ts` maps `threadHasReplies` to HTTP 409; `App.vue`'s `mutateReview` adds a `request.type === 'deleteComment' && result.kind === 'threadHasReplies'` branch that un-hides the comment via `locallyHiddenCommentIds` and calls `announce(...)` with a message pointing at resolving instead. The existing 5s delayed-delete/Undo path for replyless comments is untouched (diff shows only an added branch, no modification to the pre-existing delete/Undo code). `tests/api/draft.test.ts` line ~430/439 and the new Playwright test (line 556) both pass.
 
 ## Requirement ownership
 
-| Requirement | Owning plan | Verdict |
+| Requirement | Verdict | Evidence |
 |---|---|---|
-| THREAD-15 | 26-01 | VERIFIED — `tests/unit/draft-mutations.test.ts` "a developer reply to a resolved comment reopens it..." and "an agent reply to a resolved comment keeps it resolved and is detectable as unseen" exercise exactly this; `mutate-draft.ts:144-148` implements the reopen/stay-resolved split. |
-| THREAD-16 | 26-01 | VERIFIED — `mutate-draft.ts:62-64,75-77` refuse `editComment`/`deleteComment` with `threadHasReplies` when `(comment.replies?.length ?? 0) > 0`; proved end to end at the API layer by `tests/api/draft.test.ts` "refuses editComment and deleteComment on a thread with a reply" and client-side by the new Playwright test restoring the hidden comment. |
+| THREAD-15 | SATISFIED | Covered by roadmap SC 1+2 above; reducer logic in `mutate-draft.ts`, tests in `draft-mutations.test.ts`. |
+| THREAD-16 | SATISFIED | Covered by roadmap SC 3 above; reducer guards, route mapping, client restore, tests across unit/API/E2E layers. |
 
-## Locked decisions (26-CONTEXT.md)
+No orphaned requirements: REQUIREMENTS.md maps only THREAD-15/16 to Phase 26, both claimed by 26-01-PLAN.md's `requirements:` frontmatter.
 
-| Decision | Verdict | Evidence |
+## D-01..D-16 (26-CONTEXT.md) — independently checked against code
+
+| Decision | Verdict | Evidence (code, not narrative) |
 |---|---|---|
-| D-01 Reply IDs, idempotent retry, cross-thread collision | VERIFIED | `ReplyIdSchema` (`draft.ts:16`); idempotency and cross-thread checks `mutate-draft.ts:120-129`; tests `tests/unit/draft-mutations.test.ts` "a repeated addReply..." and "rejects addReply whose replyId already exists on a different thread"; API-level idempotent retry proved in `tests/api/draft.test.ts`. |
-| D-02 Reply bodies use `CommentBodySchema` | VERIFIED | `DraftReplySchema.body: CommentBodySchema` (`draft.ts:137`). |
-| D-03 500-reply cap, distinguishable failure | VERIFIED | Schema cap `draft.ts:151,161`; reducer cap + `replyLimitExceeded` kind `mutate-draft.ts:131-132`; test "rejects the 501st addReply on one thread". |
-| D-04 Reply shape (`id`/`author`/`body`/`createdAt`), immutable | VERIFIED | `DraftReplySchema` (`draft.ts:133-140`); no edit/delete-reply mutation exists; `applyDraftMutation`'s switch has no case that mutates an existing reply. |
-| D-05 Author from a trusted server argument, never the request body | VERIFIED | `addReply` request/mutation schemas carry no `author` field (`api.ts:77-83`, `draft.ts:693`); `applyDraftMutation`'s 4th parameter (`mutate-draft.ts:21`); `routes.ts:455` hardcodes `'developer'`. Proved by the "spoofed" 400 case in `tests/api/draft.test.ts`. |
-| D-06 Agent reply to a resolved thread stays resolved | VERIFIED | `mutate-draft.ts:144,148` — the reopen branch only fires `if (... && replyAuthor === 'developer')`; agent replies fall to the `else` branch that preserves `state`/`resolvedAt`. Test: "an agent reply to a resolved comment keeps it resolved...". |
-| D-07 "Has new reply" derived, not stored | VERIFIED | No new persisted field; `comment.resolvedAt`/`comment.replies[].createdAt` alone make the flag derivable. Test asserts `comment.replies![0]!.createdAt > comment.resolvedAt` directly, proving derivability without a stored flag. |
-| D-08 Developer reply to resolved reopens atomically | VERIFIED | `mutate-draft.ts:144-147` drops `resolvedAt`, sets `state: 'open'`, bumps `updatedAt`, and appends the reply in the same `ReviewDraftV1Schema.parse` call. Test: "a developer reply to a resolved comment reopens it and removes resolvedAt". |
-| D-09 Developer can resolve anytime; later replies follow D-06/D-07 | VERIFIED | `resolveComment`'s existing `comment.state !== 'open'` guard is unchanged by this phase; nothing in `addReply` blocks on reply history before resolve. |
-| D-10 Delete refused with `threadHasReplies` | VERIFIED | `mutate-draft.ts:75-77`; added to `DraftMutationFailureKind` (`mutate-draft.ts:9`), `draft-store.ts:109`, `api.ts:193`, `routes.ts:123-124` (409 mapping). |
-| D-11 Undo race restores the hidden comment + notice | VERIFIED | `App.vue:832-839`; proved by the new Playwright test intercepting the `deleteComment` response with `threadHasReplies` and asserting the thread reappears and the live region announces the notice. |
-| D-12 Edit refused with `threadHasReplies` | VERIFIED | `mutate-draft.ts:62-64`; same failure-kind plumbing as D-10. Test: "rejects editing a comment that already has a reply" (unit) and the API-level edit case. |
-| D-13 Developer route rejects `addReply` until a capability opt-in exists | VERIFIED | `routes.ts:449-452` gates on `capabilities.conversationCapable !== true` → 403 `conversationUnavailable`; the flag is off by default in all four capability-registry factories; only test wiring sets it. Chosen name is `conversationUnavailable` (documented here and in `26-SECURITY.md`). |
-| D-14 No `schemaVersion` bump | VERIFIED | `CURRENT_DRAFT_SCHEMA_VERSION` unchanged at `1` (`draft.ts:166`); `replies` is `.optional()`, never `.default([])`. |
-| D-15 Byte-identical drafts/exports when no replies | VERIFIED | `tests/unit/draft-schema.test.ts` "a comment with no replies round-trips with no replies key present"; `tests/unit/review-export.test.ts` and its snapshot (`tests/unit/__snapshots__/review-export.test.ts.snap`) pass **unchanged** — `git diff` against the pre-phase commit on both `review-export.ts` and the snapshot is empty. V1–V6 export builders (`review-export.ts`) list comment fields explicitly and never spread the full draft comment, so they cannot pick up `replies` even accidentally. |
-| D-16 Exhaustive switch, not `default: break` | VERIFIED | `mutate-draft.ts:153-157` — `default: { const exhaustive: never = mutation; throw ...}` replaces the old fall-through; `npm run build:node` compiling clean with the new `addReply` member proves the exhaustiveness check is live (it would fail to compile on an unhandled future mutation type). |
-| Claude's Discretion — failure-kind names | RECORDED | `threadHasReplies` (verbatim from context's own wording), `replyLimitExceeded`, `conversationUnavailable` — all three documented in `26-SECURITY.md` and this file. Per-thread reply validation (unique ids, chronological order) implemented in `ReviewDraftV1Schema.superRefine` (`draft.ts:181-215`), the schema-level option the context offered. |
+| D-01 caller-supplied reply id, idempotent same-thread retry, cross-thread id = `invalidTarget` | VERIFIED | `mutate-draft.ts` `addReply`: `existsOnAnotherThread` check → `invalidTarget`; `replies.some(... === mutation.replyId)` → `{ kind: 'applied', draft: current }` unchanged. `ReplyIdSchema = /^reply_[0-9a-f-]{36}$/u` in `draft.ts`. |
+| D-02 reply body = `CommentBodySchema` | VERIFIED | `DraftReplySchema.body: CommentBodySchema` in `draft.ts`. |
+| D-03 500-reply cap, distinguishable failure | VERIFIED | `MAX_REPLIES_PER_THREAD = 500` in `mutate-draft.ts`; `replies.length >= MAX_REPLIES_PER_THREAD → { kind: 'replyLimitExceeded' }`; schema also caps `.max(500)` independently in `draft.ts`. |
+| D-04 reply shape `id/author/body/createdAt`, immutable | VERIFIED | `DraftReplySchema` strictObject with exactly those 4 fields; no mutation case edits or removes an existing reply (`addReply` only appends). |
+| D-05 author from trusted server arg, never request body | VERIFIED | `DraftMutationSchema`'s `addReply` variant and `DraftMutationRequestSchema`'s `addReply` variant both omit `author` (strictObject, so an extra `author` key fails `.parse`); `applyDraftMutation`'s 4th param `replyAuthor?: ReplyAuthor`; `routes.ts` hardcodes `replyAuthor = 'developer'` at the route-handler call site, never reading it off `requestMutation.data`. |
+| D-06 agent reply to resolved thread stays resolved | VERIFIED | `addReply`'s `else` branch (condition is `state === 'resolved' && replyAuthor === 'developer'`, so `replyAuthor === 'agent'` always takes `else`), preserves `state`/`resolvedAt`. |
+| D-07 "has new reply" derived, not stored | VERIFIED | No new field beyond `replies` was added to `DraftCommentSchema` (diff confirms only `replies: z.array(...).optional()` added to both arms — no `hasUnseenReply` or similar). Derivable via `resolvedAt < replies[].createdAt`. |
+| D-08 developer reply to resolved reopens atomically | VERIFIED | Same `addReply` branch: destructures out `resolvedAt`, sets `state: 'open'`, `updatedAt: timestamp`, appends reply — all in one `ReviewDraftV1Schema.parse` call (atomic, single return). |
+| D-09 developer can resolve anytime; later replies follow D-06/D-08 | VERIFIED | `resolveComment` case is unmodified by this phase's diff — no new precondition referencing reply state was added to it. |
+| D-10 delete refused with `threadHasReplies` | VERIFIED | Guard added to `deleteComment` case in `mutate-draft.ts`; `DraftMutationFailureKind` extended; `routes.ts` `mutationResponse` maps `threadHasReplies` → HTTP 409. |
+| D-11 Undo race restores hidden comment + notice | VERIFIED | `App.vue` `mutateReview` branch described above, plus new Playwright test intercepting the deleteComment response with `threadHasReplies` (409) and asserting the comment reappears and the announcement fires. Ran this exact spec in this session — PASS. |
+| D-12 edit refused with `threadHasReplies` | VERIFIED | Identical guard added to `editComment` case. |
+| D-13 developer route rejects `addReply` until capability opt-in | VERIFIED | `routes.ts`: `else if (type === 'addReply') { if (capabilities.conversationCapable !== true) return 403 conversationUnavailable }`; `conversationCapable` is `?: true` (absent = falsy) on all four capability-registry factories (`createCapabilityRegistry`, `createExactPatchCapabilityRegistry`, `createUncommittedCapabilityRegistry`, `createStandaloneCapabilityRegistry`) — confirmed by direct `git diff` inspection, each only forwards `options.conversationCapable`, never defaults it to `true`. Only test code sets it. |
+| D-14 no `schemaVersion` bump | VERIFIED | Diff does not touch `CURRENT_DRAFT_SCHEMA_VERSION`; `replies` field is `.optional()` with no `.default(...)` anywhere in the diff. |
+| D-15 byte-identical drafts/exports with no replies | VERIFIED | `git diff 7cee200..f3f3db3 -- src/export/review-export.ts tests/unit/__snapshots__/review-export.test.ts.snap` is **empty** — the export builder and its golden snapshot were not touched by this phase at all, and `tests/unit/review-export.test.ts` passes unchanged in this session's run. `tests/unit/draft-schema.test.ts` additionally proves a comment with no replies round-trips with `'replies' in parsed === false`. |
+| D-16 exhaustive switch replacing `default: break` | VERIFIED | `mutate-draft.ts` diff: old `switch` had `default: break` (silent no-op); new code ends `default: { const exhaustive: never = mutation; throw new Error(...) }`. `npm run typecheck:tests` (which type-checks against the same `DraftMutation` union) passes in this session, proving the `never` assignment type-checks against the current union with `addReply` included. |
+| Claude's discretion (failure-kind names, validation location) | RECORDED | `threadHasReplies`, `replyLimitExceeded`, `conversationUnavailable` — distinguishable, descriptive names, used consistently across `draft.ts`'s absence (not needed there), `mutate-draft.ts`, `draft-store.ts`, `api.ts`, `routes.ts`. Reply-id uniqueness / chronological-order validation implemented in `ReviewDraftV1Schema.superRefine`, confirmed present in the diff. |
 
-## Transition-pair test coverage (26-CONTEXT.md `<specifics>`)
+## Anti-pattern scan (changed files)
 
-Every pair the context explicitly names has a test:
-
-| Transition pair | Test |
-|---|---|
-| addReply on an open comment, developer author | `tests/unit/draft-mutations.test.ts` "adds a developer reply to an open comment" |
-| addReply on an open comment, agent author | "adds an agent reply to an open comment" |
-| addReply on a missing comment | "rejects addReply on a missing comment" |
-| addReply on a resolved comment, developer (reopen) | "a developer reply to a resolved comment reopens it and removes resolvedAt" |
-| addReply on a resolved comment, agent (stays resolved, derivable unseen) | "an agent reply to a resolved comment keeps it resolved and is detectable as unseen" |
-| delete/edit refused with replies | "rejects editing/deleting a comment that already has a reply" (unit) + `tests/api/draft.test.ts` "refuses editComment and deleteComment on a thread with a reply" |
-| duplicate reply-id idempotency | "a repeated addReply with an existing reply id on the same thread is idempotent" (unit) + API-level retry assertion |
-| 500 cap | "rejects the 501st addReply on one thread" |
-| byte-identical drafts without replies | `tests/unit/draft-schema.test.ts` round-trip test + unchanged `review-export.test.ts` snapshot |
+`grep -n -E "TBD|FIXME|XXX|TODO|HACK|PLACEHOLDER"` across all 8 changed `src/` files: no matches. No debt markers, no stub patterns.
 
 ## Phase boundary check
 
-- No agent credential, session discovery, `wait`/`reply` CLI, conversation UI, or export V7 code was added — all remain Phase 27/28/29/30 scope, matching `26-CONTEXT.md`'s explicit exclusions.
-- `src/web/App.vue`'s only change is the `threadHasReplies` branch inside the existing delete/Undo flow (D-11) plus the one new `mutationOperation` case required for the `DraftMutationRequest` type to stay exhaustive — no new composer, badge, or reply-authoring UI was added.
+Diff touches only the 8 files declared in `26-01-PLAN.md`'s `files_modified` (minus the test files, which are not under `src/`). No agent-credential, session-discovery, CLI, conversation-UI, or export-V7 code appears in the diff — confirms the phase stayed inside its declared boundary.
 
-## Deviations from CONTEXT decisions
+## Human verification needed
 
-None. All 16 locked decisions (D-01–D-16) are implemented as specified; the two Claude's-Discretion items are recorded above.
+None. Every must-have truth is backed by a passing, behavior-exercising automated test (unit reducer tests for state transitions, API-layer tests for route/capability wiring, Playwright for the one in-scope client behavior change) that this session re-ran and observed pass — not inferred from the prior agent's narrative.
+
+## Overrides
+
+None applied; no deviations found.
+
+## Gaps
+
+None. All ROADMAP success criteria, both requirements, and all 16 locked decisions are independently confirmed VERIFIED against live code and passing focused test runs performed in this verification session.
