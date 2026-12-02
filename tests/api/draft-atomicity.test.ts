@@ -88,6 +88,34 @@ function failingFileSystem(
   };
 }
 
+function countingFileSystem(onOpen: () => void): DraftFileSystem {
+  return {
+    readFile: async (path) => fs.readFile(path),
+    mkdir: async (path) => {
+      await fs.mkdir(path, { recursive: true });
+    },
+    open: async (path, flags, mode) => {
+      onOpen();
+      const handle = await fs.open(path, flags, mode);
+      return {
+        writeFile: async (bytes) => handle.writeFile(bytes),
+        sync: async () => handle.sync(),
+        close: async () => handle.close(),
+      };
+    },
+    rename: async (from, to) => fs.rename(from, to),
+    unlink: async (path) => fs.unlink(path),
+    syncDirectory: async (path) => {
+      const directory = await fs.open(path, 'r');
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    },
+  };
+}
+
 describe('atomic draft persistence', () => {
   test.each(['mkdir', 'open', 'write', 'sync', 'close', 'rename', 'directory-sync'] as const)(
     'preserves prior canonical bytes and rejects acceptance when %s fails',
@@ -134,5 +162,46 @@ describe('atomic draft persistence', () => {
     expect(results.map((result) => result.kind).sort()).toEqual(['accepted', 'revisionConflict']);
     const document = await store.load();
     expect(document).toMatchObject({ revision: 1, comments: [{ body: expect.any(String) }] });
+  });
+
+  test('an idempotent addReply retry neither bumps the revision nor rewrites the canonical draft', async () => {
+    const repositoryRoot = await root();
+    const added = createDraftStore({ repositoryRoot, comparison });
+    const create = await added.mutate({ expectedRevision: 0, mutation: { type: 'addComment', body: 'needs an answer', anchor } });
+    expect(create.kind).toBe('accepted');
+    if (create.kind !== 'accepted') throw new Error('Expected the comment to be accepted.');
+    const commentId = create.draft.comments[0]!.id;
+    const reply = {
+      type: 'addReply' as const,
+      commentId,
+      replyId: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      body: 'the answer',
+    };
+    expect(await added.mutate({ expectedRevision: 1, mutation: reply, replyAuthor: 'developer' }))
+      .toMatchObject({ kind: 'accepted', draft: { revision: 2 } });
+
+    const canonicalPath = join(
+      repositoryRoot,
+      RENAME_MAP.repoStateDir.replace(/\/$/, ''),
+      'drafts',
+      `${comparisonKey(comparison.baseCommitOid, comparison.headCommitOid)}.json`,
+    );
+    const priorBytes = await fs.readFile(canonicalPath, 'utf8');
+
+    let writes = 0;
+    const countingStore = createDraftStore({
+      repositoryRoot,
+      comparison,
+      fileSystem: countingFileSystem(() => {
+        writes += 1;
+      }),
+    });
+
+    const retried = await countingStore.mutate({ expectedRevision: 2, mutation: reply, replyAuthor: 'developer' });
+    expect(retried).toMatchObject({ kind: 'accepted', draft: { revision: 2 } });
+    if (retried.kind !== 'accepted') throw new Error('Expected the retry to be accepted.');
+    expect(retried.draft.comments[0]!.replies).toHaveLength(1);
+    expect(writes).toBe(0);
+    expect(await fs.readFile(canonicalPath, 'utf8')).toBe(priorBytes);
   });
 });

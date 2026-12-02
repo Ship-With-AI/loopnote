@@ -126,6 +126,8 @@ export function applyDraftMutation(
       }
       const replies = comment.replies ?? [];
       if (replies.some((reply) => reply.id === mutation.replyId)) {
+        // Idempotent retry (D-01): return `current` itself. Callers detect the no-op by
+        // reference and must neither consume a revision nor rewrite the draft.
         return Object.freeze({ kind: 'applied', draft: current });
       }
       if (replies.length >= MAX_REPLIES_PER_THREAD) {

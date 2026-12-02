@@ -387,4 +387,20 @@ describe('aggregate draft mutation reducer', () => {
   }>)('$name', ({ current, mutation, replyAuthor, kind }) => {
     expect(applyDraftMutation(current, mutation, '2026-07-22T08:02:00.000Z', replyAuthor)).toEqual({ kind });
   });
+
+  test('an idempotent addReply retry returns the caller-supplied draft itself so the store can skip the write', () => {
+    const current = draftWithReplies(1);
+    const result = applyDraftMutation(
+      current,
+      { type: 'addReply', commentId, replyId: 'reply_bbbbbbbb-bbbb-4bbb-8bbb-000000000000', body: 'Reply number 0' },
+      '2026-07-22T08:02:00.000Z',
+      'developer',
+    );
+
+    expect(result.kind).toBe('applied');
+    if (result.kind !== 'applied') throw new Error('Expected an applied mutation.');
+    // Identity, not just equality: draft-store.ts detects the no-op by reference to
+    // avoid consuming a revision and rewriting the canonical file (WR-01, 26-REVIEW).
+    expect(result.draft).toBe(current);
+  });
 });

@@ -346,6 +346,14 @@ export function createDraftStore(options: Readonly<{
         if (applied.kind !== 'applied') {
           return applied;
         }
+        // An idempotent retry (`addReply` with an id the thread already holds) is the
+        // one 'applied' result that changes nothing: `applyDraftMutation` returns the
+        // caller's own draft by reference. Consuming a revision and rewriting the
+        // canonical file for it would invalidate every other actor's expectedRevision
+        // without anything having changed.
+        if (applied.draft === current) {
+          return Object.freeze({ kind: 'accepted' as const, draft: current });
+        }
         const next = ReviewDraftV1Schema.parse({ ...applied.draft, revision: current.revision + 1 });
         try {
           await commit(next);
