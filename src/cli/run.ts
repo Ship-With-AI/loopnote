@@ -88,6 +88,8 @@ import {
   removeSessionDescriptor as removeSessionDescriptorFile,
   type SessionDescriptor,
 } from '../server/session-descriptor.js';
+import { runWaitCommand } from './agent-commands.js';
+import { writeStdout } from './stdout-writer.js';
 
 const expectedPackageName = RENAME_MAP.npmPackage;
 const semanticVersionPattern =
@@ -1008,18 +1010,6 @@ async function launchStandaloneSession(
   }
 }
 
-function writeStdout(bytes: Uint8Array): Promise<void> {
-  const { promise, reject, resolve } = Promise.withResolvers<void>();
-  process.stdout.write(bytes, (error) => {
-    if (error === undefined || error === null) {
-      resolve();
-      return;
-    }
-    reject(error);
-  });
-  return promise;
-}
-
 function waitForAttachedOutcome(
   coordinator: AttachedCompletionCoordinator,
   signalSource: ShutdownSignalSource | undefined,
@@ -1572,7 +1562,7 @@ export async function run(
     return await createComparisonLaunchDescriptor(options);
   }
 
-  await new Command()
+  const program = new Command()
     .name(RENAME_MAP.binCommand)
     .description('Local-first review for any agent-produced artifact: code, uncommitted work, or standalone files')
     .version(await readPackageVersionFromManifest())
@@ -1626,6 +1616,17 @@ export async function run(
         JSON.parse(serializedLaunchOptions),
       );
       await launchPinnedSession(launchOptions);
-    })
-    .parseAsync(process.argv);
+    });
+
+  program
+    .command('wait')
+    .description('Wait for the next conversation event from a live attached review session')
+    .option('--session <id>', 'Session id to wait against (default: the only live session)')
+    .option('--after <cursor>', 'Opaque cursor returned by a previous wait call (default: the beginning of the session)')
+    .option('--timeout <seconds>', 'Seconds to hold the request open, 1-600 (default: 90)')
+    .action(async (cliOptions: { readonly session?: string; readonly after?: string; readonly timeout?: string }) => {
+      await runWaitCommand({ cwd: process.cwd(), ...cliOptions });
+    });
+
+  await program.parseAsync(process.argv);
 }
