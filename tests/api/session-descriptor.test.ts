@@ -8,6 +8,10 @@ import { RENAME_MAP } from '../../src/domain/product-identity.js';
 import {
   SessionDescriptorSchema,
   writeSessionDescriptor,
+  readSessionDescriptor,
+  removeSessionDescriptor,
+  isProcessAlive,
+  listLiveSessionDescriptors,
   type SessionDescriptor,
   type SessionDescriptorFileSystem,
 } from '../../src/server/session-descriptor.js';
@@ -169,5 +173,194 @@ describe('writeSessionDescriptor — atomic 0700/0600 writer', () => {
     expect(onDisk).toEqual(first);
     const entries = await fs.readdir(sessionsDirectoryOf(repositoryRoot));
     expect(entries).toHaveLength(1);
+  });
+});
+
+describe('readSessionDescriptor — permission- and owner-checked read', () => {
+  test('returns the parsed descriptor for a well-formed 0600 file owned by the current user', async () => {
+    const repositoryRoot = await root();
+    const descriptor = descriptorFor();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptor);
+
+    await expect(readSessionDescriptor(canonicalPath)).resolves.toEqual(descriptor);
+  });
+
+  test('returns undefined for a missing file', async () => {
+    const repositoryRoot = await root();
+    await expect(readSessionDescriptor(join(sessionsDirectoryOf(repositoryRoot), 'missing.json'))).resolves.toBeUndefined();
+  });
+
+  test.each([0o644, 0o666])('returns undefined when the file is chmodded to %o', async (mode) => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    await fs.chmod(canonicalPath, mode);
+
+    await expect(readSessionDescriptor(canonicalPath)).resolves.toBeUndefined();
+  });
+
+  test('returns undefined for a symlink at the descriptor path', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    const symlinkPath = join(sessionsDirectoryOf(repositoryRoot), 'linked.json');
+    await fs.symlink(canonicalPath, symlinkPath);
+
+    await expect(readSessionDescriptor(symlinkPath)).resolves.toBeUndefined();
+  });
+
+  test('returns undefined for a directory at the descriptor path', async () => {
+    const repositoryRoot = await root();
+    await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    const directoryPath = join(sessionsDirectoryOf(repositoryRoot), 'adirectory.json');
+    await fs.mkdir(directoryPath, { recursive: true, mode: 0o700 });
+
+    await expect(readSessionDescriptor(directoryPath)).resolves.toBeUndefined();
+  });
+
+  test('returns undefined for invalid UTF-8', async () => {
+    const repositoryRoot = await root();
+    const path = join(sessionsDirectoryOf(repositoryRoot), 'invalid.json');
+    await fs.mkdir(sessionsDirectoryOf(repositoryRoot), { recursive: true, mode: 0o700 });
+    await fs.writeFile(path, Buffer.from([0xff, 0xfe, 0xfd]), { mode: 0o600 });
+
+    await expect(readSessionDescriptor(path)).resolves.toBeUndefined();
+  });
+
+  test('returns undefined for malformed JSON', async () => {
+    const repositoryRoot = await root();
+    const path = join(sessionsDirectoryOf(repositoryRoot), 'malformed.json');
+    await fs.mkdir(sessionsDirectoryOf(repositoryRoot), { recursive: true, mode: 0o700 });
+    await fs.writeFile(path, 'not json', { mode: 0o600 });
+
+    await expect(readSessionDescriptor(path)).resolves.toBeUndefined();
+  });
+
+  test('returns undefined for JSON that fails the schema', async () => {
+    const repositoryRoot = await root();
+    const path = join(sessionsDirectoryOf(repositoryRoot), 'badschema.json');
+    await fs.mkdir(sessionsDirectoryOf(repositoryRoot), { recursive: true, mode: 0o700 });
+    await fs.writeFile(path, JSON.stringify({ schemaVersion: 1 }), { mode: 0o600 });
+
+    await expect(readSessionDescriptor(path)).resolves.toBeUndefined();
+  });
+
+  test('refuses a descriptor whose owner uid differs from the current uid', async () => {
+    if (typeof process.getuid !== 'function') return;
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    const realGetuid = process.getuid.bind(process);
+    process.getuid = (() => realGetuid() + 1) as typeof process.getuid;
+    try {
+      await expect(readSessionDescriptor(canonicalPath)).resolves.toBeUndefined();
+    } finally {
+      process.getuid = realGetuid;
+    }
+  });
+
+  test('a 0755 sessions directory refuses an otherwise-valid 0600 file', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    await fs.chmod(sessionsDirectoryOf(repositoryRoot), 0o755);
+
+    await expect(readSessionDescriptor(canonicalPath)).resolves.toBeUndefined();
+  });
+
+  test('a 0755 .loopnote parent with a 0700 sessions directory reads fine — the parent mode is never consulted', async () => {
+    const repositoryRoot = await root();
+    await fs.mkdir(join(repositoryRoot, RENAME_MAP.repoStateDir.replace(/\/$/, '')), { recursive: true, mode: 0o755 });
+    const descriptor = descriptorFor();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptor);
+
+    await expect(readSessionDescriptor(canonicalPath)).resolves.toEqual(descriptor);
+  });
+});
+
+describe('removeSessionDescriptor — idempotent removal', () => {
+  test('removes an existing descriptor', async () => {
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+
+    await removeSessionDescriptor(canonicalPath);
+
+    await expect(fs.stat(canonicalPath)).rejects.toThrow();
+  });
+
+  test('removing an already-removed descriptor succeeds', async () => {
+    const repositoryRoot = await root();
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, descriptorFor());
+    await removeSessionDescriptor(canonicalPath);
+
+    await expect(removeSessionDescriptor(canonicalPath)).resolves.toBeUndefined();
+  });
+});
+
+describe('isProcessAlive — liveness distinguishes dead from foreign', () => {
+  test('is true for the current process', () => {
+    expect(isProcessAlive(process.pid)).toBe(true);
+  });
+
+  test('is false for a pid that does not exist', () => {
+    // A pid vastly larger than any realistic live pid on this platform.
+    expect(isProcessAlive(999_999_999)).toBe(false);
+  });
+
+  test('is true when the probe reports a permission error (foreign, not dead)', () => {
+    const originalKill = process.kill.bind(process);
+    process.kill = (() => {
+      const error = new Error('EPERM') as NodeJS.ErrnoException;
+      error.code = 'EPERM';
+      throw error;
+    }) as typeof process.kill;
+    try {
+      expect(isProcessAlive(1)).toBe(true);
+    } finally {
+      process.kill = originalKill;
+    }
+  });
+});
+
+describe('listLiveSessionDescriptors — stale pruning and permission skipping', () => {
+  test('returns an empty list when the sessions directory is missing', async () => {
+    const repositoryRoot = await root();
+    await expect(listLiveSessionDescriptors(repositoryRoot)).resolves.toEqual([]);
+  });
+
+  test('returns one entry per readable, live descriptor', async () => {
+    const repositoryRoot = await root();
+    const first = descriptorFor({ sessionId: 'session_dddddddddddddddddddddddddddddddd' });
+    const second = descriptorFor({ sessionId: 'session_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' });
+    await writeSessionDescriptor(repositoryRoot, first);
+    await writeSessionDescriptor(repositoryRoot, second);
+
+    const results = await listLiveSessionDescriptors(repositoryRoot);
+    expect(results.map((entry) => entry.descriptor.sessionId).sort()).toEqual(
+      [first.sessionId, second.sessionId].sort(),
+    );
+  });
+
+  test('removes a descriptor whose pid is not alive', async () => {
+    const repositoryRoot = await root();
+    const stale = descriptorFor({ sessionId: 'session_ffffffffffffffffffffffffffffffff', pid: 999_999_999 });
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, stale);
+
+    const results = await listLiveSessionDescriptors(repositoryRoot);
+
+    expect(results.map((entry) => entry.descriptor.sessionId)).not.toContain(stale.sessionId);
+    await expect(fs.stat(canonicalPath)).rejects.toThrow();
+  });
+
+  test('skips, without removing, a descriptor refused by the permission gate', async () => {
+    if (process.platform === 'win32') return;
+    const repositoryRoot = await root();
+    const refused = descriptorFor({ sessionId: 'session_11111111111111111111111111111111' });
+    const canonicalPath = await writeSessionDescriptor(repositoryRoot, refused);
+    await fs.chmod(canonicalPath, 0o644);
+
+    const results = await listLiveSessionDescriptors(repositoryRoot);
+
+    expect(results.map((entry) => entry.descriptor.sessionId)).not.toContain(refused.sessionId);
+    await expect(fs.stat(canonicalPath)).resolves.toBeDefined();
   });
 });
