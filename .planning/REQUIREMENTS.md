@@ -15,8 +15,8 @@ Research: `.planning/research/SUMMARY.md`. IDs continue each category's numberin
 - [ ] **THREAD-12**: An agent reply appears in the open browser within 5 seconds without a reload and without disturbing an in-progress composer.
 - [ ] **THREAD-13**: Reply bodies render as Markdown through the existing hardened Markdown pipeline under the production CSP.
 - [ ] **THREAD-14**: When an agent reply lands in a thread the developer is not viewing, the file tree and Comments tab show an unread badge until the developer opens that thread.
-- [ ] **THREAD-15**: The developer can resolve and reopen threads that have replies; an agent reply to a resolved thread is accepted, the thread stays resolved, and it is flagged as having a new reply.
-- [ ] **THREAD-16**: Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies delete (with Undo) as today.
+- [x] **THREAD-15**: The developer can resolve and reopen threads that have replies; an agent reply to a resolved thread is accepted, the thread stays resolved, and it is flagged as having a new reply.
+- [x] **THREAD-16**: Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies delete (with Undo) as today.
 
 ### Agent Presence & Authority
 
@@ -72,8 +72,8 @@ Which phases cover which requirements. Filled by the roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| THREAD-15 | Phase 26 | Pending |
-| THREAD-16 | Phase 26 | Pending |
+| THREAD-15 | Phase 26 | Complete |
+| THREAD-16 | Phase 26 | Complete |
 | AGENT-11 | Phase 27 | Pending |
 | AGENT-12 | Phase 27 | Pending |
 | PROTO-01 | Phase 27 | Pending |

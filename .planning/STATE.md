@@ -2,15 +2,15 @@
 gsd_state_version: "1.0"
 milestone: v2.3
 milestone_name: Code Conversations
-status: planning
-last_updated: "2026-12-02T18:21:00.063Z"
+status: in_progress
+last_updated: "2026-12-02T21:10:00.000Z"
 last_activity: 2026-12-02
 progress:
   total_phases: 5
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  completed_phases: 1
+  total_plans: 1
+  completed_plans: 1
+  percent: 20
 ---
 
 # Project State
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-02)
 
 **Core value:** A developer can accurately review repository-grounded changes chosen by a developer or coding agent and return precise, drift-detectable feedback the agent can act on.
-**Current focus:** v2.3 Code Conversations — Phase 26 Reply Data Model & Draft Mutation (ready to plan).
+**Current focus:** v2.3 Code Conversations — Phase 26 complete; Phase 27 Agent Capability & Session Discovery ready to plan next.
 
 ## Current Position
 
-Phase: 26 of 30 (Reply Data Model & Draft Mutation)
-Plan: — of TBD
-Status: Ready to plan
-Last activity: 2026-12-02 — Roadmap created: 5 phases (26–30), 22/22 requirements mapped
+Phase: 26 of 30 (Reply Data Model & Draft Mutation) — Complete
+Plan: 1 of 1 (26-01)
+Status: Phase 26 complete (verified, secured, reviewed clean). Next: plan Phase 27.
+Last activity: 2026-12-02 — Phase 26 executed end to end: reply schema/mutation/store/route wiring, client delete-race fix, full Vitest gate green (95 files/1022 tests), Playwright `inline-comment-threads.spec.ts` green, VERIFICATION passed, SECURITY secured, REVIEW clean.
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 20%
 
 
 ## Performance Metrics

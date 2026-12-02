@@ -32,7 +32,7 @@ this repo's Phase 30 only prepares the skill's source change.
 
 ## Phases
 
-- [ ] **Phase 26: Reply Data Model & Draft Mutation** - Comments gain a durable, ordered reply thread with explicit resolve/reopen/delete legality rules.
+- [x] **Phase 26: Reply Data Model & Draft Mutation** - Comments gain a durable, ordered reply thread with explicit resolve/reopen/delete legality rules.
 - [ ] **Phase 27: Agent Capability & Session Discovery** - A narrowly-scoped agent credential and session descriptor let a second CLI process reach an opted-in session.
 - [ ] **Phase 28: Wait/Reply Protocol & Delivery Queue** - `loopnote wait`/`loopnote reply` deliver and answer new comments through a bounded, cursor-based long poll.
 - [ ] **Phase 29: Conversation UI** - The developer sees and replies to the agent live inside the workbench, with authorship, timing, and unread state visible.
@@ -45,10 +45,11 @@ this repo's Phase 30 only prepares the skill's source change.
 **Depends on**: Nothing new (first phase of v2.3; extends the shipped 2.2.0 build)
 **Requirements**: THREAD-15, THREAD-16
 **Success Criteria** (what must be TRUE):
-  1. The developer can resolve and reopen a comment thread that has replies, exactly as for a thread without replies.
-  2. An agent reply to a resolved thread is accepted, the thread remains resolved, and it is flagged as having a new reply.
-  3. Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies still delete, with Undo, as today.
-**Plans**: TBD
+  1. The developer can resolve and reopen a comment thread that has replies, exactly as for a thread without replies. ✅
+  2. An agent reply to a resolved thread is accepted, the thread remains resolved, and it is flagged as having a new reply. ✅
+  3. Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies still delete, with Undo, as today. ✅
+**Plans**: 26-01
+**Status**: Complete (2026-12-02). Verification: `.planning/phases/26-reply-data-model-draft-mutation/26-VERIFICATION.md` (passed). Security: `26-SECURITY.md` (secured). Review: `26-REVIEW.md` (clean).
 
 ### Phase 27: Agent Capability & Session Discovery
 **Goal**: A review session can be launched conversation-ready and reached by a second, narrowly-scoped agent process that can never act as the developer.
@@ -107,7 +108,7 @@ this repo's Phase 30 only prepares the skill's source change.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 26. Reply Data Model & Draft Mutation | 0/TBD | Not started | - |
+| 26. Reply Data Model & Draft Mutation | 1/1 | Complete | 2026-12-02 |
 | 27. Agent Capability & Session Discovery | 0/TBD | Not started | - |
 | 28. Wait/Reply Protocol & Delivery Queue | 0/TBD | Not started | - |
 | 29. Conversation UI | 0/TBD | Not started | - |
