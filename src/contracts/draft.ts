@@ -13,6 +13,8 @@ import { orderExactPaths, decodeBase64url } from '../domain/path-bytes.js';
 
 export const RevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const CommentIdSchema = z.string().regex(/^comment_[0-9a-f-]{36}$/u);
+export const ReplyIdSchema = z.string().regex(/^reply_[0-9a-f-]{36}$/u);
+export const ReplyAuthorSchema = z.enum(['developer', 'agent']);
 export const CommentBodySchema = z
   .string()
   .max(100_000)
@@ -128,6 +130,15 @@ const UncommittedDraftComparisonSchema = z
 
 export const DraftComparisonSchema = z.union([PinnedDraftComparisonSchema, ExactPatchDraftComparisonSchema, UncommittedDraftComparisonSchema]).readonly();
 
+export const DraftReplySchema = z
+  .strictObject({
+    id: ReplyIdSchema,
+    author: ReplyAuthorSchema,
+    body: CommentBodySchema,
+    createdAt: z.string().datetime(),
+  })
+  .readonly();
+
 const DraftCommentSchema = z
   .discriminatedUnion('state', [
     z.strictObject({
@@ -137,6 +148,7 @@ const DraftCommentSchema = z
       anchor: DurableAnchorV1Schema,
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
+      replies: z.array(DraftReplySchema).max(500).readonly().optional(),
     }),
     z.strictObject({
       id: CommentIdSchema,
@@ -146,6 +158,7 @@ const DraftCommentSchema = z
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
       resolvedAt: z.string().datetime(),
+      replies: z.array(DraftReplySchema).max(500).readonly().optional(),
     }),
   ])
   .readonly();
@@ -177,6 +190,28 @@ export const ReviewDraftV1Schema = z
       }
       ids.add(comment.id);
       anchors.add(comment.anchor.uniqueKey);
+      if (comment.replies !== undefined) {
+        const replyIds = new Set<string>();
+        let previousCreatedAt: string | undefined;
+        for (const [replyIndex, reply] of comment.replies.entries()) {
+          if (replyIds.has(reply.id)) {
+            context.addIssue({
+              code: 'custom',
+              message: 'Reply IDs must be unique within a thread.',
+              path: ['comments', index, 'replies', replyIndex, 'id'],
+            });
+          }
+          replyIds.add(reply.id);
+          if (previousCreatedAt !== undefined && reply.createdAt < previousCreatedAt) {
+            context.addIssue({
+              code: 'custom',
+              message: 'Replies must be in chronological order.',
+              path: ['comments', index, 'replies', replyIndex, 'createdAt'],
+            });
+          }
+          previousCreatedAt = reply.createdAt;
+        }
+      }
     }
   })
   .readonly();
@@ -655,6 +690,7 @@ export const DraftMutationSchema = z
     z.strictObject({ type: z.literal('resolveComment'), commentId: CommentIdSchema }),
     z.strictObject({ type: z.literal('reopenComment'), commentId: CommentIdSchema }),
     z.strictObject({ type: z.literal('setSummary'), markdown: SummaryMarkdownSchema }),
+    z.strictObject({ type: z.literal('addReply'), commentId: CommentIdSchema, replyId: ReplyIdSchema, body: CommentBodySchema }),
   ])
   .readonly();
 
@@ -673,6 +709,8 @@ export type UncommittedExportScope = z.infer<typeof UncommittedExportScopeSchema
 export type WorkingTreeDriftFlag = z.infer<typeof WorkingTreeDriftFlagSchema>;
 export type ReviewDraftCommentV1 = z.infer<typeof DraftCommentSchema>;
 export type DraftMutation = z.infer<typeof DraftMutationSchema>;
+export type ReplyAuthor = z.infer<typeof ReplyAuthorSchema>;
+export type DraftReply = z.infer<typeof DraftReplySchema>;
 
 export type DurableAnchorV1Dto = z.infer<typeof DurableAnchorV1Schema>;
 export type AnchorVerificationDto = z.infer<typeof AnchorVerificationSchema>;
