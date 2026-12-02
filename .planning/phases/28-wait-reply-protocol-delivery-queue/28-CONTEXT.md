@@ -40,6 +40,13 @@ Not in this phase: browser rendering of replies/liveness (29), export V7 / EXP-1
 ### Claude's Discretion
 - Exact JSON field names inside events; backoff parameters; internal notification primitive (`Promise.withResolvers()` per accepted mutation per research).
 
+### Research-resolved refinements (orchestrator, 2026-12-02, from 28-RESEARCH.md open questions)
+- **D-13:** One `wait` response returns at most 50 events; the returned cursor is the revision of the last delivered event, and `status: "events"` responses include `more: true` when further events are already pending (the agent calls `wait --after <cursor>` again immediately). Refines D-04 without changing its at-least-once guarantee.
+- **D-14:** Exit-code-2 failures (no session, ambiguous session, invalid arguments) write nothing to stdout; the diagnostic goes to stderr. Exit 0/3 always write exactly one JSON object.
+- **D-15:** A developer reply that reopens a resolved thread produces a single `reply` event whose thread snapshot shows `state: open` (no separate `reopened` event).
+- **D-16:** Phase 28 exposes liveness/delivery data to the browser as data only (e.g. a browser-token `GET` route returning `lastCheckedAt`, in-flight wait count and per-message received/answered); Phase 29 renders it.
+- **D-17:** Implementation constraints from research: resolve waiters in Fastify `preClose` (not `onClose`) and await each waiter's response `finish` before close completes; detect client disconnect via `request.signal`; keep an in-memory revision-keyed event log appended at accepted-mutation sites; no `requestTimeout` on the server; `.exitOverride()` on the two subcommands; bounded CAS retry seeded from the conflict's `actualRevision`, never nested `runSerialized`.
+
 </decisions>
 
 <code_context>

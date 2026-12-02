@@ -73,7 +73,12 @@ this repo's Phase 30 only prepares the skill's source change.
   3. `loopnote reply <thread>` posts the agent's answer, read from stdin or a file, to that thread and reports the accepted reply.
   4. `wait` and `reply` locate the one running conversation session for the current repository automatically; when more than one is live, they fail with a message listing the sessions and accept an explicit session selection.
   5. After Finish, an in-flight `wait` returns "session ended", any later `reply` fails with a clear error, and the attached process still writes exactly one export to stdout and exits 0.
-**Plans**: TBD
+**Plans**: 4 plans
+Plans:
+- [ ] 28-01-PLAN.md — Conversation event log, held-open agent wait route, full-thread payload with ±5-line excerpt, `loopnote wait`
+- [ ] 28-02-PLAN.md — Cursor semantics, 50-event cap, event kinds, long-poll teardown and the Finish drain
+- [ ] 28-03-PLAN.md — Agent reply route with bounded CAS retry and `loopnote reply <thread>`
+- [ ] 28-04-PLAN.md — Delivery/liveness data route, CLI exit-status discipline, cross-process proof
 **Research flag**: yes — the long-poll disconnect/abort-listener semantics (Fastify `onClose` wiring that detaches one waiter without affecting others) and the exact bounded-retry/backoff parameters for CAS conflicts need a focused spike before the plan is finalized, per `research/SUMMARY.md`.
 
 ### Phase 29: Conversation UI
