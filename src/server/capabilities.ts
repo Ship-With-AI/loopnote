@@ -13,6 +13,7 @@ import {
   FileMetadataResponseSchema,
   PatchStatusResponseSchema,
   SessionResponseSchema,
+  ConversationThreadSchema,
   type ExportReviewRequest,
   type ExportReviewResult,
   type FileContentResponse,
@@ -22,6 +23,7 @@ import {
   type AppendLoopnoteIgnoreResult,
   type LoopnoteIgnoreStatus,
   type SelectorDriftResponse,
+  type ConversationThread,
 } from '../contracts/api.js';
 import type {
   AttachedCompletionStatus,
@@ -30,6 +32,11 @@ import type {
   AgentSessionResponse,
 } from '../contracts/api.js';
 import { AttachedCompletionCoordinator } from './attached-completion.js';
+import {
+  createConversationCoordinator,
+  type ConversationCoordinator,
+  type HydrateThreadsPort,
+} from './conversation.js';
 import {
   buildDurableAnchor,
   verifyDurableAnchor,
@@ -228,6 +235,7 @@ export type CapabilityRegistry = Readonly<{
   readonly support?: SupportCapability;
   readonly conversationCapable?: true;
   readonly agentSession?: () => AgentSessionResponse;
+  readonly conversation?: ConversationCoordinator;
 }>;
 
 export function createSupportCapability(store: SupportStore, client: HostedSupportClient): SupportCapability {
@@ -380,6 +388,37 @@ async function isCompleteExportDirectory(path: string): Promise<boolean> {
   }
 }
 
+function createThreadHydrator(draftStore: DraftStore): HydrateThreadsPort {
+  return async (commentIds) => {
+    const state = await draftStore.loadState();
+    const comments = state.kind === 'current' ? state.draft.comments : [];
+    const result = new Map<string, ConversationThread>();
+    for (const id of commentIds) {
+      const comment = comments.find((candidate) => candidate.id === id);
+      if (comment === undefined) continue;
+      result.set(id, ConversationThreadSchema.parse({
+        commentId: comment.id,
+        state: comment.state,
+        body: comment.body,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
+        path: comment.anchor.safeDisplayPath,
+        side: comment.anchor.side,
+        line: comment.anchor.line,
+        ...(comment.anchor.endLine === undefined ? {} : { endLine: comment.anchor.endLine }),
+        replies: comment.replies ?? [],
+      }));
+    }
+    return result;
+  };
+}
+
+function conversationIsTerminal(options: CapabilityRegistryOptions): () => boolean {
+  return () =>
+    options.attachedCompletion?.coordinator.isTerminal() === true
+    || options.attachedCompletion?.coordinator.status().kind === 'completed';
+}
+
 export function createCapabilityRegistry(
   comparison: PinnedComparison,
   options: CapabilityRegistryOptions = {},
@@ -411,6 +450,10 @@ export function createCapabilityRegistry(
   const selectorDriftObserver =
     options.selectorDriftObserver ?? createSelectorDriftObserver(comparison);
   const acknowledgements = new Map<string, string>();
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore),
+    isTerminal: conversationIsTerminal(options),
+  });
 
 
 
@@ -561,6 +604,7 @@ export function createCapabilityRegistry(
     support: options.support,
     conversationCapable: options.conversationCapable,
     agentSession: options.agentSession,
+    conversation,
     async revealDraftFile() {
       if (options.revealDraftFile === undefined) {
         throw new Error('Draft reveal adapter is unavailable.');
@@ -776,6 +820,10 @@ export async function createExactPatchCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
     const file = (await snapshot.files()).find((candidate) => {
@@ -859,6 +907,7 @@ export async function createExactPatchCapabilityRegistry(
     support: options.support,
     conversationCapable: options.conversationCapable,
     agentSession: options.agentSession,
+    conversation,
     patchStatus: async () => {
       const status = await snapshot.observe();
       return PatchStatusResponseSchema.parse(
@@ -1060,6 +1109,10 @@ export async function createUncommittedCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
     const file = (await snapshot.files()).find((candidate) => {
@@ -1217,6 +1270,7 @@ export async function createUncommittedCapabilityRegistry(
     support: options.support,
     conversationCapable: options.conversationCapable,
     agentSession: options.agentSession,
+    conversation,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];
@@ -1419,6 +1473,10 @@ export async function createStandaloneCapabilityRegistry(
     },
     ...(storageScope === undefined ? {} : { storageScope }),
   });
+  const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    hydrateThreads: createThreadHydrator(draftStore),
+    isTerminal: conversationIsTerminal(options),
+  });
 
   const verifyAnchor = async (anchor: DurableAnchorV1): Promise<AnchorVerification> => {
     const file = (await snapshot.files()).find((candidate) => {
@@ -1586,6 +1644,7 @@ export async function createStandaloneCapabilityRegistry(
     support: options.support,
     conversationCapable: options.conversationCapable,
     agentSession: options.agentSession,
+    conversation,
     async refresh() {
       const stateBefore = await draftStore.loadState();
       const commentsBefore = stateBefore.kind === 'current' ? stateBefore.draft.comments : [];

@@ -390,6 +390,57 @@ export type AttachedCompletionStatus = z.infer<typeof AttachedCompletionStatusSc
 export type FinishReviewRequest = z.infer<typeof FinishReviewRequestSchema>;
 export type FinishReviewResult = z.infer<typeof FinishReviewResultSchema>;
 
+export const ConversationEventKindSchema = z.enum(['comment', 'reply', 'resolved', 'reopened']);
+
+export const ConversationThreadSchema = z
+  .strictObject({
+    commentId: CommentIdSchema,
+    state: z.enum(['open', 'resolved']),
+    body: CommentBodySchema,
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+    path: z.string(),
+    side: AnchorSideSchema,
+    line: z.number().int().positive(),
+    endLine: z.number().int().positive().optional(),
+    replies: z.array(DraftReplySchema).max(500).readonly(),
+    excerpt: z
+      .strictObject({
+        startLine: z.number().int().positive(),
+        lines: z.array(z.string().max(2_000)).max(400).readonly(),
+      })
+      .readonly()
+      .optional(),
+  })
+  .readonly();
+
+export const ConversationEventSchema = z
+  .strictObject({
+    kind: ConversationEventKindSchema,
+    cursor: RevisionSchema,
+    threadId: CommentIdSchema,
+  })
+  .readonly();
+
+export const AgentWaitResponseSchema = z
+  .discriminatedUnion('status', [
+    z
+      .strictObject({
+        status: z.literal('events'),
+        cursor: RevisionSchema,
+        events: z.array(ConversationEventSchema).max(50).readonly(),
+        threads: z.record(CommentIdSchema, ConversationThreadSchema),
+      })
+      .readonly(),
+    z.strictObject({ status: z.literal('idle'), cursor: RevisionSchema }).readonly(),
+    z.strictObject({ status: z.literal('ended'), cursor: RevisionSchema }).readonly(),
+  ])
+  .readonly();
+
+export type ConversationThread = z.infer<typeof ConversationThreadSchema>;
+export type ConversationEvent = z.infer<typeof ConversationEventSchema>;
+export type AgentWaitResponse = z.infer<typeof AgentWaitResponseSchema>;
+
 export const SessionSupportCapabilitySchema = z
   .strictObject({ enabled: z.literal(true) })
   .readonly();

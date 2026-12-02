@@ -16,6 +16,7 @@ import {
   ExportReviewResultSchema,
   PatchStatusResponseSchema,
   AgentSessionResponseSchema,
+  AgentWaitResponseSchema,
   SelectorDriftResponseSchema,
   OpaqueFileIdSchema,
   AttachedCompletionStatusSchema,
@@ -26,9 +27,10 @@ import {
   SupportStatusSchema,
   UncommittedDraftRecoveryResultSchema,
   type DraftMutationResult as ApiDraftMutationResult,
+  type DraftMutationRequest,
   type DraftRecoveryResult as ApiDraftRecoveryResult,
 } from '../contracts/api.js';
-import { DurableAnchorV1Schema } from '../contracts/draft.js';
+import { DurableAnchorV1Schema, type ReviewDraftV1 } from '../contracts/draft.js';
 import { buildDurableAnchor } from '../domain/anchor.js';
 import type { CapabilityRegistry } from './capabilities.js';
 import type { DraftLoadState } from './draft-loader.js';
@@ -45,6 +47,15 @@ const FileImageQuerySchema = z.strictObject({
 const EMPTY_QUERY_SCHEMA = {
   type: 'object',
   properties: {},
+  additionalProperties: false,
+} as const;
+
+const AGENT_WAIT_QUERY_SCHEMA = {
+  type: 'object',
+  properties: {
+    after: { type: 'string', pattern: '^[0-9]+$' },
+    timeout: { type: 'string', pattern: '^[0-9]+$' },
+  },
   additionalProperties: false,
 } as const;
 
@@ -110,6 +121,12 @@ function publicMutationResult(result: StoreDraftMutationResult): ApiDraftMutatio
   return DraftMutationResultSchema.parse(result);
 }
 
+function acceptedCommentIdFor(data: DraftMutationRequest, draft: ReviewDraftV1): string | undefined {
+  if (data.type === 'addComment') return draft.comments.at(-1)?.id;
+  if (data.type === 'setSummary') return undefined;
+  return data.commentId;
+}
+
 function mutationResponse(
   reply: { code(statusCode: number): { send(payload: unknown): unknown } },
   result: StoreDraftMutationResult,
@@ -154,6 +171,35 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
           return unavailable(reply, 400);
         }
         return AgentSessionResponseSchema.parse(capabilities.agentSession!());
+      },
+    );
+  }
+
+  if (capabilities.conversation !== undefined) {
+    app.get<{ Querystring: Readonly<{ after?: string; timeout?: string }> }>(
+      '/api/agent/wait',
+      { schema: { querystring: AGENT_WAIT_QUERY_SCHEMA } },
+      async (request, reply) => {
+        if (
+          request.body !== undefined
+          || request.headers['content-length'] !== undefined
+          || request.headers['content-type'] !== undefined
+        ) {
+          return unavailable(reply, 400);
+        }
+        const after = request.query.after === undefined ? undefined : Number(request.query.after);
+        if (after !== undefined && !Number.isSafeInteger(after)) {
+          return unavailable(reply, 400);
+        }
+        const timeoutSeconds = request.query.timeout === undefined ? 90 : Number(request.query.timeout);
+        if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) {
+          return unavailable(reply, 400);
+        }
+        const result = await capabilities.conversation!.wait({ after, timeoutMs: timeoutSeconds * 1000 });
+        if (result === undefined) {
+          return;
+        }
+        return AgentWaitResponseSchema.parse(result);
       },
     );
   }
@@ -482,6 +528,15 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
         mutation,
         ...(replyAuthor === undefined ? {} : { replyAuthor }),
       });
+      if (result.kind === 'accepted') {
+        capabilities.conversation?.recordAccepted({
+          mutationType: requestMutation.data.type,
+          replyAuthor,
+          appliedAgainstRevision: expectedRevision,
+          draft: result.draft,
+          commentId: acceptedCommentIdFor(requestMutation.data, result.draft),
+        });
+      }
       return mutationResponse(reply, result, requestMutation.data.type === 'addComment' ? 201 : 200);
     },
   );
