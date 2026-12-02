@@ -91,7 +91,13 @@ Plans:
   3. An agent reply appears in the open browser within 5 seconds with no reload and without disturbing an in-progress composer, and renders as Markdown through the existing hardened pipeline.
   4. When an agent reply lands in a thread the developer is not viewing, the file tree and Comments tab show an unread badge until the developer opens that thread.
   5. The developer can see whether the agent is listening (when it last checked for comments) and which threads are waiting for an agent answer.
-**Plans**: TBD
+**Plans**: 5 plans
+Plans:
+- [ ] 29-01-PLAN.md — Conversation session flag, replies carried through every projection, safe background merge, first rendered reply
+- [ ] 29-02-PLAN.md — Inline thread message list, contained growth, hardened Markdown, reply composer and the prevented refusals
+- [ ] 29-03-PLAN.md — Two-second visibility-gated poll, composer-safe merge, unread set and file-tree badges
+- [ ] 29-04-PLAN.md — Comments-tab reply rows, unread and new-reply markers, waiting-for-agent filter
+- [ ] 29-05-PLAN.md — Agent liveness status-bar item, real-process agent-reply e2e, non-conversation invariance proof
 **UI hint**: yes
 
 ### Phase 30: Export V7, Markdown & Skill Integration
