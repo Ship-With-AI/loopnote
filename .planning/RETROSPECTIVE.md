@@ -293,6 +293,54 @@ A resizable five-region workbench, keyboard-accessible file explorer, comparison
 - Inclusive implementation range `4ebde97^..a4c58a8`: 339 commits including planning/reviews, 283 changed files, +39,562 / −1,984; three calendar dates.
 - Prior final-source proof: 987 aggregate Vitest tests across 92 files, 161 browser checks, 16 configured-runtime checks; fresh close-audit proof: both test typechecks and 42 packaged-browser checks.
 
+## Milestone: v2.3 — Code Conversations
+
+**Completed locally:** 2026-12-03; implementation 2026-12-02 through 2026-12-03.
+**Scope:** 5 phases (26–30), 19 plans, 42 tasks, 22/22 requirements. Milestone audit `ca69c51a` PASSED: 5/5 phases, 7/7 integration points, 9/9 E2E flows re-traced; 100 declared threat rows (4+24+25+20+27), 0 open findings at close.
+**Disposition:** Source milestone only, closed locally with a local-only `v2.3` tag — no push, no npm publish, no branch. Package manifest bumped to 2.3.0; `latest` on npm stays 2.2.0.
+
+### What We Built
+
+Threaded developer/agent replies on comment threads (resolve/reopen/edit/delete legality, unread badges, a waiting-for-agent filter); a second agent bearer token partitioned from the browser session by one global `onRequest` hook plus a 0600 session-descriptor registry under `.loopnote/sessions/`; a bounded cursor-based `loopnote wait`/`loopnote reply` long-poll protocol (at-least-once, no duplicates); a V7 export layered strip-and-delegate on V1–V6 that carries every thread and flags unanswered messages; and a marketplace-skill wait→reply loop for Claude Code, Codex, and OMP (unpublished, on a separate skills-repo branch).
+
+### What Worked
+
+- Partitioning the agent token through one shared `onRequest` hook, proven by enumerating every registered route, gave a single place to reason about agent-vs-browser authority instead of per-route checks.
+- Building the wait/reply protocol as a bounded, cursor-based long poll (no SSE/WebSocket/MCP) kept delivery to one source of truth and avoided a second consistency model.
+- Routing agent replies through the exact serialized CAS path the browser composer uses meant no second, divergent mutation path had to be built or audited separately.
+- Layering the V7 export strip-and-delegate on V1–V6 (`stripConversationFields()`) avoided re-deriving fields across seven schema versions.
+- The milestone-close audit's 3-source cross-reference (REQUIREMENTS.md, VERIFICATION.md, SUMMARY frontmatter) caught that 5/19 plan summaries omit `requirements-completed` frontmatter before it could hide a real gap — confirmed instead by VERIFICATION.md evidence.
+
+### What Was Inefficient
+
+- Security audits over-read plan sentences on two separate phases (27, 30): the descriptor path and the export path each needed a second look that traced every interpolation and `mkdir` call site literally, rather than trusting the plan's prose description of what was sanitized.
+- At least one executor ran out of budget mid-plan (Phase 27-03), leaving tests the plan called for unwritten; the next run had to resume from a commit that already had the production code and write the missing Task 2/3 tests with zero production changes — a budget a single plan-sized executor should not need to split across runs.
+- `gsd-tools commit` without an explicit `--files` list swept up untracked files outside the intended change during the run; every commit in this close used an explicit file list afterward to avoid repeating it.
+- 5 of 19 SUMMARY.md files omit the `requirements-completed` frontmatter field, forcing the milestone audit to fall back to VERIFICATION.md evidence for THREAD-15, THREAD-16, and EXP-10.
+
+### Patterns Established
+
+- Partition a second credential class through one shared global hook and a URL-prefix test, not a per-route allowlist.
+- Give a second out-of-process consumer a filesystem descriptor (atomic no-clobber `link()`, tight permission mask, re-verified every read) instead of a network registry when the consumer is already local and trusted.
+- Fix a server-authored field's value (e.g. reply `author: 'agent'`) at the mutation boundary rather than trusting a client-supplied value, even for a trusted second credential.
+- Add a new export schema version by stripping the new fields and delegating to the prior version's builder/validator, never re-deriving shared fields.
+- One plan per executor run; resuming a budget-exhausted plan from a mid-state commit costs more than giving it a fresh, smaller plan would have.
+
+### Key Lessons
+
+1. A second credential's authority is proven by enumerating every registered route against it, not by spot-checking the routes it should reach.
+2. A descriptor-based discovery mechanism needs its permission mask and owner re-verified on every read, not only at publish time — a changed mode or ownership after publish is the threat it exists to catch.
+3. Security review of path/interpolation handling must trace every call site literally (grep for the exact function), not re-read the plan's prose claim about what is sanitized — that claim is exactly what has been wrong twice in this milestone (Phases 27 and 30).
+4. An executor that runs out of budget mid-plan should get a fresh, narrower plan next time, not a resume instruction against its half-finished commit.
+5. Any commit helper that can sweep untracked files needs an explicit file list on every call in an agent-driven run, not just when something looks risky.
+
+### Cost Observations
+
+- Model mix and session counts: Not measured.
+- Recorded tasks: 42 across 19 plan summaries.
+- Implementation range `a6aebb51..b98454d4`: 186 files changed, +34,271 / −347, spanning 2026-12-02 to 2026-12-03 (same two calendar dates).
+- Milestone audit: 5/5 phases re-verified against current HEAD, 100 threat rows at 0 open findings, 7/7 integration points and 9/9 E2E flows re-traced.
+
 ---
 
 ## Cross-Milestone Trends
@@ -308,6 +356,7 @@ A resizable five-region workbench, keyboard-accessible file explorer, comparison
 | v1.4 | 2 | 22 | Established optional capability absence, Supabase webhook authority, immutable live-promotion evidence, and provider-runtime retirement |
 | v2.0 | 7 | 70 | Established frozen content-addressed snapshots for uncommitted/standalone review, additive export-schema supersets, and `RENAME_MAP`-derived identity with a live-tree rename audit |
 | v2.1 | 8 | 53 | Established whole-tree Vue typing, measured Monaco thread controls, origin-owned Refresh settlement/locking, and byte-verified milestone archival |
+| v2.3 | 5 | 19 | Established agent-token/browser-token partition through one shared hook, descriptor-based second-process discovery, a cursor-based wait/reply long poll, and strip-and-delegate export versioning |
 
 ### Cumulative Quality
 
@@ -320,6 +369,7 @@ A resizable five-region workbench, keyboard-accessible file explorer, comparison
 | v1.4 | Focused Vitest, Deno, and database gates passed | Not applicable | 10/10 local support API | Local and hosted support flows passed | 12/12 | 8/8 | 8/8 |
 | v2.0 | `npm test` incl. rename audit | Fixture-verified worktree inventory | Snapshot/refresh/recovery routes | Packaged-binary e2e per phase (2 pre-existing selector-drift failures fixed by `261103-gl9`) | 35/35 | Not audited | Not audited |
 | v2.1 | 987 aggregate Vitest tests / 92 files (includes Git/API) | Included in aggregate; no split recorded | Included in aggregate; no split recorded | 161 full browser; 16 configured runtime; 42 fresh audit subset | 45/45 under approved design interpretations | 25/25 named contracts wired | 11/11 bounded journey categories wired |
+| v2.3 | Phase VERIFICATION.md gates passed (not re-aggregated at close) | Phase VERIFICATION.md gates passed (not re-aggregated at close) | Phase VERIFICATION.md gates passed (not re-aggregated at close) | Packaged-CLI/browser e2e per phase, plus a real cross-process wait/reply e2e | 22/22 | 7/7 | 9/9 |
 
 ### Top Lessons (Verified Across Milestones)
 
@@ -335,3 +385,4 @@ A resizable five-region workbench, keyboard-accessible file explorer, comparison
 9. Mutable drafts must settle against immutable origin ownership before recapture; lock editing until the state transition finishes.
 10. Package custody and publication authority are separate; corrected configured-runtime proof does not publish a registry release.
 11. Milestone archives need usable references and complete byte manifests, not empty directories or stale active-phase counters.
+12. Trust a second credential's authority only as far as a route-enumeration proof reaches; re-verify a descriptor's permission mask and owner on every read, not only at publish.
