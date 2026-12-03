@@ -1,8 +1,10 @@
+import { getEventListeners } from 'node:events';
+
 import { describe, expect, test, vi } from 'vitest';
 
 import type { ConversationThread } from '../../src/contracts/api.js';
 import { ReviewDraftV1Schema, type ReviewDraftV1 } from '../../src/contracts/draft.js';
-import { createConversationCoordinator } from '../../src/server/conversation.js';
+import { createConversationCoordinator, MAX_CONCURRENT_WAITERS, type ConversationCoordinator } from '../../src/server/conversation.js';
 
 const baseOid = 'a'.repeat(40);
 const headOid = 'b'.repeat(40);
@@ -287,6 +289,89 @@ describe('event kind derivation (D-05, D-15, D-17)', () => {
       const pending = log.wait({ after: 0, timeoutMs: 1_000 });
       await vi.advanceTimersByTimeAsync(1_000);
       await expect(pending).resolves.toEqual({ status: 'idle', cursor: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('concurrent waiter admission cap (T-28-23)', () => {
+  // Silent mutations (no logged event, revision still advances) let every wait below hold on
+  // a cursor of its own with nothing pending to deliver.
+  function advanceSilently(log: ConversationCoordinator, through: number): void {
+    for (let revision = 1; revision <= through; revision += 1) {
+      log.recordAccepted({ mutationType: 'setSummary', replyAuthor: undefined, appliedAgainstRevision: revision - 1, draft: draft(revision), commentId: undefined });
+    }
+  }
+
+  test('the wait admitted past the cap releases the oldest held wait as idle on that caller\'s own cursor, holds the set at the cap, and leaves no timer or abort listener behind', async () => {
+    const log = coordinator(new Map());
+    advanceSilently(log, MAX_CONCURRENT_WAITERS);
+
+    vi.useFakeTimers();
+    try {
+      const controllers = Array.from({ length: MAX_CONCURRENT_WAITERS + 1 }, () => new AbortController());
+      const held = controllers.map((controller, index) =>
+        log.wait({ after: index, timeoutMs: 600_000, signal: controller.signal }));
+      const delivered = held.map(() => false);
+      held.forEach((pending, index) => { void pending.then(() => { delivered[index] = true; }); });
+
+      // Five concurrent calls, four of them still held: the set never grew past the cap.
+      expect((await log.liveness()).inFlight).toBe(MAX_CONCURRENT_WAITERS);
+      await expect(held[0]).resolves.toEqual({ status: 'idle', cursor: 0 });
+      expect(delivered.slice(1)).toEqual(Array.from({ length: MAX_CONCURRENT_WAITERS }, () => false));
+
+      // Released exactly as on timeout: its timer is gone, its abort listener is gone, and
+      // the newcomer that superseded it holds the slot with its own listener still attached.
+      expect(vi.getTimerCount()).toBe(MAX_CONCURRENT_WAITERS);
+      expect(getEventListeners(controllers[0]!.signal, 'abort')).toHaveLength(0);
+      expect(getEventListeners(controllers.at(-1)!.signal, 'abort')).toHaveLength(1);
+
+      await log.endAllWaiters();
+      await Promise.all(held.slice(1));
+      expect(vi.getTimerCount()).toBe(0);
+      expect((await log.liveness()).inFlight).toBe(0);
+      for (const controller of controllers) {
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a superseded caller re-waiting on the same cursor still receives the event it was holding for, and so does every wait that kept its slot', async () => {
+    const id = commentId(1);
+    const log = coordinator(new Map([[id, thread(id)]]));
+
+    const held = Array.from({ length: MAX_CONCURRENT_WAITERS }, () => log.wait({ after: 0, timeoutMs: 600_000 }));
+    const admitted = log.wait({ after: 0, timeoutMs: 600_000 });
+    await expect(held[0]).resolves.toEqual({ status: 'idle', cursor: 0 });
+
+    // The event the superseded caller was waiting for lands while it is detached.
+    log.recordAccepted({ mutationType: 'addComment', replyAuthor: undefined, appliedAgainstRevision: 0, draft: draft(1), commentId: id });
+    const event = { kind: 'comment', cursor: 1, threadId: id };
+    for (const response of await Promise.all([...held.slice(1), admitted])) {
+      expect(response!.status === 'events' ? response!.events : []).toEqual([event]);
+    }
+
+    const reWait = await log.wait({ after: 0, timeoutMs: 600_000 });
+    expect(reWait).toMatchObject({ status: 'events', cursor: 1 });
+    expect(reWait!.status === 'events' ? reWait!.events : []).toEqual([event]);
+  });
+});
+
+describe('abort handling (D-12, WR-01)', () => {
+  test('a wait whose signal is already aborted on entry detaches at once, registering no waiter, timer or listener', async () => {
+    const log = coordinator(new Map());
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      controller.abort();
+
+      await expect(log.wait({ after: 0, timeoutMs: 600_000, signal: controller.signal })).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+      expect((await log.liveness()).inFlight).toBe(0);
     } finally {
       vi.useRealTimers();
     }

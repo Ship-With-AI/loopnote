@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { ConversationLivenessSchema } from '../../src/contracts/api.js';
 import type { GroundedExactPatch, PinnedComparison, UncommittedScope } from '../../src/contracts/comparison.js';
 import { comparisonKey } from '../../src/domain/comparison-key.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
@@ -17,6 +18,7 @@ import {
   type SessionApp,
 } from '../../src/server/app.js';
 import { AttachedCompletionCoordinator } from '../../src/server/attached-completion.js';
+import { MAX_CONCURRENT_WAITERS } from '../../src/server/conversation.js';
 import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
 
 const token = 't'.repeat(43);
@@ -460,6 +462,35 @@ describe('teardown (D-11, D-12, D-17)', () => {
   test('the configured server reports a request timeout of zero, so a hold longer than the header timeout is legal', async () => {
     const app = buildApp(await root());
     expect(app.server.requestTimeout).toBe(0);
+  });
+});
+
+describe('concurrent wait admission over HTTP (T-28-23)', () => {
+  test('holding one more wait than the cap releases the oldest request, which answers idle with its own cursor while the session keeps serving the rest', async () => {
+    const app = buildApp(await root());
+    await app.ready();
+
+    const held = Array.from({ length: MAX_CONCURRENT_WAITERS }, () =>
+      app.inject({ method: 'GET', url: waitUrl({ after: 0, timeout: 600 }), headers: agentHeaders }));
+    // Let every handler reach its synchronous waiter registration before the next request.
+    const registered = Promise.withResolvers<void>();
+    setImmediate(registered.resolve);
+    await registered.promise;
+    const atCap = await app.inject({ method: 'GET', url: '/api/conversation/liveness', headers: browserHeaders });
+    expect(ConversationLivenessSchema.parse(atCap.json()).inFlight).toBe(MAX_CONCURRENT_WAITERS);
+
+    const admitted = app.inject({ method: 'GET', url: waitUrl({ after: 0, timeout: 600 }), headers: agentHeaders });
+    const oldest = await held[0]!;
+    expect(oldest.statusCode).toBe(200);
+    expect(oldest.json()).toEqual({ status: 'idle', cursor: 0 });
+
+    const stillAtCap = await app.inject({ method: 'GET', url: '/api/conversation/liveness', headers: browserHeaders });
+    expect(ConversationLivenessSchema.parse(stillAtCap.json()).inFlight).toBe(MAX_CONCURRENT_WAITERS);
+
+    await app.close();
+    for (const response of await Promise.all([...held.slice(1), admitted])) {
+      expect(response.json()).toEqual({ status: 'ended', cursor: 0 });
+    }
   });
 });
 

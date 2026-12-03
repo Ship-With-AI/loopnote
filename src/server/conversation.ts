@@ -76,6 +76,15 @@ export type CreateConversationCoordinatorOptions = Readonly<{
 const MAX_EVENTS_PER_RESPONSE = 50;
 const MAX_RESPONSE_BYTES = 1_048_576;
 
+// T-28-23: at most four waits held open at once per session. The agent token authorises the
+// `wait` route but says nothing about how much of the one shared process a holder may pin:
+// every held wait costs a timer, an abort listener and an inbound socket for up to 600 s, and
+// this same process also serves the developer's browser. Four is above anything the protocol
+// itself needs (the CLI holds exactly one at a time) and far below the point where held
+// connections crowd out the browser routes. Admission past the cap never fails the new caller:
+// it releases the oldest held wait with the outcome its own timeout would have produced.
+export const MAX_CONCURRENT_WAITERS = 4;
+
 
 // Pattern 5 (28-RESEARCH.md): a bounded CAS retry seeded from the conflict's own
 // `actualRevision` — never a fresh read, and never a second `runSerialized` call nested
@@ -304,6 +313,12 @@ export function createConversationCoordinator(
       return AgentWaitResponseSchema.parse({ status: 'ended', cursor: suppliedCursor });
     }
 
+    // WR-01: an AbortSignal that is already aborted when this runs never replays its `abort`
+    // event to a listener attached afterwards, so the wiring below would pin this call to its
+    // full timeout with nobody left to read the answer. Detach on the spot instead, exactly as
+    // the live-abort path does: no response, and no timer, listener or waiter to release.
+    if (input.signal?.aborted === true) return undefined;
+
     // A cursor ahead of the observed revision can only mean the caller is holding a pre-reset
     // value against a feed whose revision counter just restarted lower: treat it as the start of
     // the (post-reset) session rather than as a value no future entry could ever exceed, or the
@@ -324,6 +339,21 @@ export function createConversationCoordinator(
       resolve: outcome.resolve,
       settled: input.settled ?? Promise.resolve(),
     };
+    // T-28-23: admission is capped, never refused. At capacity the oldest held wait is
+    // released with `idle` — the very outcome its own timer would have produced — so it
+    // answers its own caller's cursor, unchanged, and that caller simply waits again from
+    // where it was: no new status, no new exit code, and nothing dropped from the log, so
+    // at-least-once delivery (D-03) still holds. Removing it here rather than leaving that to
+    // its own `finally` keeps the set from ever exceeding the cap, even for the microtask
+    // between the release and the superseded call resuming; the `finally` still clears its
+    // timer and abort listener and deletes it (idempotently) on the way out.
+    if (waiters.size >= MAX_CONCURRENT_WAITERS) {
+      const oldest: Waiter | undefined = waiters.values().next().value;
+      if (oldest !== undefined) {
+        waiters.delete(oldest);
+        oldest.resolve('idle');
+      }
+    }
     waiters.add(waiter);
     try {
       const status = await outcome.promise;
