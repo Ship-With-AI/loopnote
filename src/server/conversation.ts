@@ -1,11 +1,13 @@
 import {
+  AgentReplyResultSchema,
   AgentWaitResponseSchema,
+  type AgentReplyResult,
   type AgentWaitResponse,
   type ConversationEvent,
   type ConversationThread,
 } from '../contracts/api.js';
 import type { ReplyAuthor, ReviewDraftV1 } from '../contracts/draft.js';
-import type { DraftStoreMutation } from './draft-store.js';
+import type { DraftStore, DraftStoreMutation } from './draft-store.js';
 
 export type ConversationEventKind = 'comment' | 'reply' | 'resolved' | 'reopened';
 
@@ -42,14 +44,22 @@ export type WaitInput = Readonly<{
   readonly settled?: Promise<void>;
 }>;
 
+export type ReplyInput = Readonly<{
+  readonly commentId: string;
+  readonly replyId: string;
+  readonly body: string;
+}>;
+
 export type ConversationCoordinator = Readonly<{
   recordAccepted: (input: RecordAcceptedInput) => void;
   recordReset: (draft: ReviewDraftV1) => void;
   wait: (input: WaitInput) => Promise<AgentWaitResponse | undefined>;
+  reply: (input: ReplyInput) => Promise<AgentReplyResult>;
   endAllWaiters: () => Promise<void>;
 }>;
 
 export type CreateConversationCoordinatorOptions = Readonly<{
+  readonly draftStore: DraftStore;
   readonly hydrateThreads: HydrateThreadsPort;
   readonly isTerminal: () => boolean;
 }>;
@@ -62,6 +72,22 @@ export type CreateConversationCoordinatorOptions = Readonly<{
 // magnitude for a single frozen blob.
 const MAX_EVENTS_PER_RESPONSE = 50;
 const MAX_RESPONSE_BYTES = 1_048_576;
+
+
+// Pattern 5 (28-RESEARCH.md): a bounded CAS retry seeded from the conflict's own
+// `actualRevision` — never a fresh read, and never a second `runSerialized` call nested
+// inside `draftStore.mutate`'s own critical section (Pitfall 5). Five attempts with a
+// jittered backoff before the later attempts (0, 0, 10, 20, 40 ms, ±50%) converges fast
+// when a conflict means "one browser mutation landed first" and never hangs when it
+// doesn't (Pitfall 6): the fifth conflict in a row — not a sixth — is reported as a
+// distinct exhaustion result, never retried further.
+const MAX_REPLY_ATTEMPTS = 5;
+
+function replyBackoffDelayMs(attempt: number): number {
+  if (attempt <= 2) return 0;
+  const base = 10 * 2 ** (attempt - 3);
+  return base * (0.5 + Math.random());
+}
 
 // Pattern 3 (28-RESEARCH.md): a single total function over the accepted mutation type and
 // the trusted, server-assigned reply author. An agent-authored reply derives to no kind at
@@ -171,6 +197,73 @@ export function createConversationCoordinator(
     }
   }
 
+  // D-11: check the terminal flag synchronously before any I/O. D-08: load the current
+  // revision once, then retry `draftStore.mutate` itself on conflict — never a second
+  // `runSerialized` call, which would deadlock against the one already in flight (Pitfall
+  // 5). D-17: a reply accepted in the one-microtask window around the drain still reports
+  // `ended` to the caller once the terminal flag is set, even though the draft write (and
+  // this function's own `recordAccepted` call) already happened — the write is harmless by
+  // construction (28-RESEARCH.md Pattern 8): either a later Finish retry sees the changed
+  // draft, or the export was already canonicalized and nobody reopens it.
+  async function reply(input: ReplyInput): Promise<AgentReplyResult> {
+    if (ended || options.isTerminal()) {
+      return AgentReplyResultSchema.parse({ status: 'ended' });
+    }
+
+    const load = await options.draftStore.loadState();
+    if (load.kind !== 'current' && load.kind !== 'missing') {
+      return AgentReplyResultSchema.parse({ status: 'readOnly' });
+    }
+    let expectedRevision = load.kind === 'current' ? load.draft.revision : 0;
+    const mutation: DraftStoreMutation = {
+      type: 'addReply',
+      commentId: input.commentId,
+      replyId: input.replyId,
+      body: input.body,
+    };
+
+    for (let attempt = 1; attempt <= MAX_REPLY_ATTEMPTS; attempt += 1) {
+      const delayMs = replyBackoffDelayMs(attempt);
+      if (delayMs > 0) {
+        const delay = Promise.withResolvers<void>();
+        setTimeout(delay.resolve, delayMs);
+        await delay.promise;
+      }
+      const result = await options.draftStore.mutate({ expectedRevision, mutation, replyAuthor: 'agent' });
+
+      if (result.kind === 'accepted') {
+        recordAccepted({
+          mutationType: 'addReply',
+          replyAuthor: 'agent',
+          appliedAgainstRevision: expectedRevision,
+          draft: result.draft,
+          commentId: input.commentId,
+        });
+      }
+
+      if (ended || options.isTerminal()) {
+        return AgentReplyResultSchema.parse({ status: 'ended' });
+      }
+
+      if (result.kind === 'revisionConflict') {
+        expectedRevision = result.actualRevision;
+        continue;
+      }
+
+      if (result.kind === 'accepted') {
+        const hydrated = await options.hydrateThreads([input.commentId]);
+        const thread = hydrated.get(input.commentId);
+        return thread === undefined
+          ? AgentReplyResultSchema.parse({ status: 'invalidTarget' })
+          : AgentReplyResultSchema.parse({ status: 'accepted', replyId: input.replyId, threadState: thread });
+      }
+
+      return AgentReplyResultSchema.parse({ status: result.kind });
+    }
+
+    return AgentReplyResultSchema.parse({ status: 'conflictExhausted' });
+  }
+
   // A draft recovery restarts the revision counter at zero (D-03): without this, a feed whose
   // observed revision was already past zero would never see another advance and `wait` would
   // answer idle for the rest of the session. Clearing the log and re-seeding the observed
@@ -240,5 +333,5 @@ export function createConversationCoordinator(
     await Promise.all(pending.map((waiter) => waiter.settled));
   }
 
-  return Object.freeze({ recordAccepted, recordReset, wait, endAllWaiters });
+  return Object.freeze({ recordAccepted, recordReset, wait, reply, endAllWaiters });
 }

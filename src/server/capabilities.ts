@@ -543,6 +543,7 @@ export function createCapabilityRegistry(
   };
 
   const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    draftStore,
     hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
     isTerminal: conversationIsTerminal(options),
   });
@@ -874,6 +875,7 @@ export async function createExactPatchCapabilityRegistry(
   };
 
   const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    draftStore,
     hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
     isTerminal: conversationIsTerminal(options),
   });
@@ -1173,6 +1175,7 @@ export async function createUncommittedCapabilityRegistry(
   };
 
   const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    draftStore,
     hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
     isTerminal: conversationIsTerminal(options),
   });
@@ -1545,6 +1548,7 @@ export async function createStandaloneCapabilityRegistry(
   };
 
   const conversation = options.conversationCapable !== true ? undefined : createConversationCoordinator({
+    draftStore,
     hydrateThreads: createThreadHydrator(draftStore, readAnchorSide),
     isTerminal: conversationIsTerminal(options),
   });

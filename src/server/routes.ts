@@ -17,6 +17,9 @@ import {
   PatchStatusResponseSchema,
   AgentSessionResponseSchema,
   AgentWaitResponseSchema,
+  AgentReplyRequestSchema,
+  AgentReplyResultSchema,
+  type AgentReplyResult,
   SelectorDriftResponseSchema,
   OpaqueFileIdSchema,
   AttachedCompletionStatusSchema,
@@ -58,6 +61,11 @@ const AGENT_WAIT_QUERY_SCHEMA = {
   },
   additionalProperties: false,
 } as const;
+
+// CommentBodySchema caps a reply body at 100 000 UTF-16 code units; the worst-case UTF-8
+// encoding is 4 bytes per code unit (surrogate pairs), plus a small envelope for the
+// commentId/replyId fields and JSON structure (D-07's body-size guard, Threat T-28-15).
+const AGENT_REPLY_BODY_LIMIT_BYTES = 100_000 * 4 + 1_024;
 
 const FILE_PARAMS_SCHEMA = {
   type: 'object',
@@ -150,6 +158,26 @@ function mutationResponse(
   }
 }
 
+function agentReplyResponse(
+  reply: { code(statusCode: number): { send(payload: unknown): unknown } },
+  result: AgentReplyResult,
+) {
+  switch (result.status) {
+    case 'accepted':
+    case 'ended':
+      return reply.code(200).send(result);
+    case 'invalidTarget':
+      return reply.code(404).send(result);
+    case 'replyLimitExceeded':
+    case 'readOnly':
+      return reply.code(409).send(result);
+    case 'conflictExhausted':
+      return reply.code(503).send(result);
+    case 'persistenceFailure':
+      return reply.code(500).send(result);
+  }
+}
+
 export function registerSessionRoutes(app: FastifyInstance, capabilities: CapabilityRegistry): void {
   app.get(
     '/api/session',
@@ -213,6 +241,27 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
           return;
         }
         return AgentWaitResponseSchema.parse(result);
+      },
+    );
+  }
+
+  if (capabilities.conversation !== undefined) {
+    app.post<{ Querystring: Record<string, never>; Body: unknown }>(
+      '/api/agent/reply',
+      { schema: { querystring: EMPTY_QUERY_SCHEMA }, bodyLimit: AGENT_REPLY_BODY_LIMIT_BYTES },
+      async (request, reply) => {
+        if (
+          Object.keys(request.query).length !== 0
+          || request.headers['content-type']?.split(';', 1)[0] !== 'application/json'
+        ) {
+          return unavailable(reply, 400);
+        }
+        const input = AgentReplyRequestSchema.safeParse(request.body);
+        if (!input.success) {
+          return unavailable(reply, 400);
+        }
+        const result = await capabilities.conversation!.reply(input.data);
+        return agentReplyResponse(reply, result);
       },
     );
   }

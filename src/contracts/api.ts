@@ -442,6 +442,30 @@ export type ConversationThread = z.infer<typeof ConversationThreadSchema>;
 export type ConversationEvent = z.infer<typeof ConversationEventSchema>;
 export type AgentWaitResponse = z.infer<typeof AgentWaitResponseSchema>;
 
+
+export const AgentReplyRequestSchema = z
+  .strictObject({
+    commentId: CommentIdSchema,
+    replyId: ReplyIdSchema,
+    body: CommentBodySchema,
+  })
+  .readonly();
+
+export const AgentReplyResultSchema = z
+  .discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('accepted'), replyId: ReplyIdSchema, threadState: ConversationThreadSchema }).readonly(),
+    z.strictObject({ status: z.literal('invalidTarget') }).readonly(),
+    z.strictObject({ status: z.literal('replyLimitExceeded') }).readonly(),
+    z.strictObject({ status: z.literal('persistenceFailure') }).readonly(),
+    z.strictObject({ status: z.literal('readOnly') }).readonly(),
+    z.strictObject({ status: z.literal('conflictExhausted') }).readonly(),
+    z.strictObject({ status: z.literal('ended') }).readonly(),
+  ])
+  .readonly();
+
+export type AgentReplyRequest = z.infer<typeof AgentReplyRequestSchema>;
+export type AgentReplyResult = z.infer<typeof AgentReplyResultSchema>;
+
 export const SessionSupportCapabilitySchema = z
   .strictObject({ enabled: z.literal(true) })
   .readonly();
