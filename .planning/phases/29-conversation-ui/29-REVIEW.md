@@ -1,0 +1,135 @@
+---
+phase: 29-conversation-ui
+reviewed: 2026-12-03T00:00:00Z
+depth: standard
+files_reviewed: 28
+files_reviewed_list:
+  - src/contracts/api.ts
+  - src/server/capabilities.ts
+  - src/server/routes.ts
+  - src/web/App.vue
+  - src/web/api/client.ts
+  - src/web/components/ChangedFilesDialog.vue
+  - src/web/components/CommentThread.vue
+  - src/web/components/DiffWorkspace.vue
+  - src/web/components/DirectoryRow.vue
+  - src/web/components/FileRow.vue
+  - src/web/components/FileTree.vue
+  - src/web/components/ReplyComposer.vue
+  - src/web/components/ThreadMessages.vue
+  - src/web/components/workbench/BottomPanel.vue
+  - src/web/components/workbench/CommentsTab.vue
+  - src/web/components/workbench/StatusBar.vue
+  - src/web/composables/useConversationPolling.ts
+  - src/web/composables/useRelativeTimeTicker.ts
+  - src/web/model/comment-groups.ts
+  - src/web/model/comments-tab-groups.ts
+  - src/web/model/conversation-liveness.ts
+  - src/web/model/draft-reconciliation.ts
+  - src/web/model/file-tree.ts
+  - src/web/model/relative-time.ts
+  - src/web/model/review-draft-state.ts
+  - src/web/model/thread-messages.ts
+  - src/web/model/unread-threads.ts
+  - src/web/model/workspace-state.ts
+findings:
+  critical: 1
+  warning: 3
+  info: 1
+  total: 5
+  necessity: 0
+status: issues_found
+---
+
+# Phase 29: Code Review Report
+
+**Reviewed:** 2026-12-03
+**Depth:** standard
+**Files Reviewed:** 28
+**Status:** issues_found
+
+## Summary
+
+Reviewed Phase 29 (conversation UI: reply threads, 2 s polling, unread state, agent liveness, waiting filter) against `29-CONTEXT.md` D-01..D-11 and `29-UI-SPEC.md`, focused on poll lifecycle, merge safety, revision-probe correctness, unread-set correctness, hardened Markdown rendering, `conversationUnavailable` stickiness, a11y, non-conversation invariance, and long-session memory growth.
+
+Most of the new machinery is sound: `useConversationPolling`'s visibility gating and teardown are correct, `useRelativeTimeTicker`'s ref-counting is correct and both of its component consumers release on unmount, `conversationUnavailable` is correctly one-way-sticky, the unread-tick decision never fires for a developer's own reply, the live-region stays single-owner with transition-only announcements, and every reply body is rendered exclusively through the existing hardened `renderMarkdownPreview()` pipeline (no `v-html` on raw input anywhere new).
+
+One finding is a proven, reproducible correctness bug in the new background-merge entry point (`reviewState.observe()`): it compares revisions for inequality rather than ordering, so a poll's `getDraft()` response that was in flight before a reply was sent can resolve afterward and regress the canonical draft — including the reply the developer just sent — back to a stale state. This directly contradicts the function's own stated contract ("never clobbers in-flight work", commit `4464cdde`) and is demonstrated below with a focused, currently-passing proof test against the unmodified source. Three further issues affect non-conversation sessions, the comment-thread DOM lifecycle, and the message-list's Markdown/author-label coverage for zero-reply threads.
+
+## Critical Issues
+
+### CR-01: `observe()` merges a stale/out-of-order draft backward, clobbering an already-accepted newer draft
+
+**File:** `src/web/model/review-draft-state.ts:293-298`
+**Issue:** `observe()` is the sole guard between the 2 s conversation poll and the canonical draft (`App.vue`'s `conversationPollTick`, `src/web/App.vue:849-881`). It refuses to merge while a mutation is pending or a conflict is held, but once neither is true it accepts **any** revision that merely differs from the current one:
+
+```ts
+observe(draft) {
+  if (pending !== null || latestConflict !== null) return false;
+  if (draft.revision === canonical.revision) return false;
+  canonical = freezeCanonical(draft);
+  return true;
+},
+```
+
+There is no check that `draft.revision` is *newer* than `canonical.revision`. `getDraft()` (poll stage 2, a plain `fetch` with no sequencing against `mutate()`, `src/web/api/client.ts:243-296`) and `mutate()` (used by `sendReply`, `src/web/App.vue:1104-1121`) are independent, unsynchronized HTTP requests. This produces a real race:
+
+1. A poll tick's `getDraft()` fires while canonical is at revision 5 (because the probe detected an unrelated change).
+2. Before that GET resolves, the developer sends a reply; `mutate()`'s `addReply` resolves first, `acceptReviewDraft()` calls `reviewState.accept()` unconditionally, bumping canonical to revision 6 (the reply is now visible, `pending` is cleared).
+3. The earlier `getDraft()` (still carrying the pre-reply revision 5) finally resolves. `conversationPollTick` calls `reviewState.observe(projected)`: `pending` is `null`, there is no conflict, and `5 !== 6` — so it merges, **setting canonical back to revision 5 and `draftRevision.value` back to 5**. The developer's own just-sent reply disappears from the rendered thread until the next poll tick (≤2 s later) happens to re-fetch and correct it.
+
+Proven with a focused test against the actual unmodified module (no mocks, no changes to source):
+
+```ts
+test('observe() regresses canonical to a stale/older revision', () => {
+  const review = createReviewDraftState({ revision: 5, summary: '', comments: [] });
+  review.accept({ revision: 6, summary: '', comments: [] }); // the user's own accepted mutation
+  expect(review.observe({ revision: 5, summary: '', comments: [] })).toBe(true); // should be false
+  expect(review.snapshot().canonical.revision).toBe(5); // regressed backward
+});
+```
+Ran against `src/web/model/review-draft-state.ts` as shipped: **passes**, confirming the regression is real. None of the existing `observe()` unit tests (`tests/unit/review-draft-state.test.ts:10-48`) exercise an older incoming revision — every case uses a strictly higher one.
+
+**Fix:** Require the incoming revision to be strictly newer:
+```ts
+observe(draft) {
+  if (pending !== null || latestConflict !== null) return false;
+  if (draft.revision <= canonical.revision) return false;
+  canonical = freezeCanonical(draft);
+  return true;
+},
+```
+
+## Warnings
+
+### WR-01: `useRelativeTimeTicker()` runs its shared interval in every session, including non-conversation ones (D-11 violation)
+
+**File:** `src/web/App.vue:248`, `src/web/components/workbench/CommentsTab.vue:45`
+**Issue:** `conversationLivenessTicker = useRelativeTimeTicker()` in `App.vue` and `ticker = useRelativeTimeTicker()` in `CommentsTab.vue` are both called unconditionally at `<script setup>` top level — not behind `conversationEnabled`/`conversation` — and both components are mounted for **every** session (`App.vue` is the app root; `CommentsTab.vue` is the always-present Comments tab, not gated by conversation capability). `useRelativeTimeTicker()` starts a module-scoped `setInterval(..., 5000)` on its first call (`src/web/composables/useRelativeTimeTicker.ts:32-36`) and only stops once every consumer releases. Because the root App always calls it, this 5 s interval — and the `livenessDisplay` computed re-evaluation it drives on every tick — now runs for the full lifetime of every plain, non-conversation review session, which previously had no such interval at all. This contradicts D-11 ("the workbench is visually and behaviourally identical to 2.2") and the explicit review-scope ask of "no new … intervals" in non-conversation sessions. `tests/integration/non-conversation-invariance.spec.ts` only asserts on DOM markup/classes, so it does not catch this.
+**Fix:** Gate both call sites on the conversation flag, e.g. only call `useRelativeTimeTicker()` in `App.vue` when `conversationEnabled.value` is true at mount (and release it if the session later turns out non-conversation), and in `CommentsTab.vue` only acquire/release the ticker while `props.conversation` is true (e.g. via a `watch` on `conversation` that calls `useRelativeTimeTicker()`/`release()`), rather than unconditionally in `setup()`.
+
+### WR-02: Observed comment-thread DOM nodes are never `unobserve()`d — unbounded growth over a long session
+
+**File:** `src/web/App.vue:424-460` (`startCommentVisibilityTracking`/`syncObservedCommentThreads`/`stopCommentVisibilityTracking`)
+**Issue:** `syncObservedCommentThreads()` calls `commentIntersectionObserver.observe(node)` for every `.comment-thread[data-comment-id]` element currently in the DOM, every time the body-wide `MutationObserver` fires. There is no corresponding `unobserve()` call anywhere — the only teardown is `commentIntersectionObserver.disconnect()` in `stopCommentVisibilityTracking()`, which only runs in `App.vue`'s own `onBeforeUnmount` (i.e. at full page teardown). When a developer switches files, Vue unmounts the previous file's `CommentThread` components and removes their DOM nodes, but the `IntersectionObserver` instance keeps an internal reference to every node it was ever told to observe until explicitly unobserved or disconnected. Over a long session with many files visited, every comment thread ever rendered keeps its (now-detached) DOM subtree reachable via the observer, which is a genuine, unbounded memory-growth path introduced by this phase — unlike `DiffWorkspace.vue`'s own new `threadZoneHeights` map, which correctly does `threadZoneHeights.delete(commentId)` on `unmountThread` (`src/web/components/DiffWorkspace.vue:184-190`).
+**Fix:** Track the previously-observed node set and diff it against the current query result each `syncObservedCommentThreads()` run, calling `commentIntersectionObserver.unobserve(node)` for nodes no longer present (or simpler: `disconnect()` the observer and re-`observe()` only the current node set each time the mutation observer fires).
+
+### WR-03: A conversation-session thread with zero replies never gets the locked D-01 message anatomy or Markdown rendering
+
+**File:** `src/web/components/CommentThread.vue:44-45,241-242`
+**Issue:** `showsMessageList = computed(() => props.conversation === true && replyCount.value > 0)`. Until a thread's first reply lands, the template falls through to `<p v-else>{{ comment.body }}</p>` — plain text interpolation with no author label, no relative/absolute time, no `thread-message` accessible name, and (unlike `ThreadMessages.vue`) no `renderMarkdownPreview()` rendering at all. This contradicts `29-UI-SPEC.md` § Thread Message List on several points that are explicitly scoped to apply regardless of reply count: the Scope Guard's Geometry row restricts the "no message-list wrapper" carve-out to **non-conversation** threads only ("a single-comment **non-conversation** thread renders the body exactly as today"); the "Focal point" paragraph explicitly describes a zero-reply thread as one where the message list's focal role "passes to the reply composer" (presupposing a message list is still rendered); and the "Accessible name" subsection defines the `thread-message` `aria-label` format "for the original comment" as a first-class rule, not one conditional on replies existing. The practical consequence: in every brand-new conversation thread, Markdown syntax in the developer's own comment renders as literal text, then visibly re-renders as formatted Markdown with an author/time header the instant the first reply (from either side) arrives — a jarring, spec-deviating flip in the common case (every thread starts at zero replies).
+**Fix:** Drive `showsMessageList` off `props.conversation === true` alone (not `replyCount.value > 0`), so `ThreadMessages.vue` renders the single-message list (original comment only) for every conversation-session thread, with the reply composer below it as the focal point when there are no replies yet.
+
+## Info
+
+### IN-01: New per-comment-id session state is never pruned, mirroring an existing (unaudited) convention
+
+**File:** `src/web/App.vue:391-399` (`unreadThreadIds`, `undoRaceNoticeCommentIds`, `intersectingCommentIds`)
+**Issue:** None of these three new `Set`s drop an entry when its comment is deleted. In practice this is low-risk: a comment can only reach `unreadThreadIds` or trigger `markUndoRaceNotice` once it has at least one reply, and `canEditOrDelete()` hides `Delete thread` once a thread has any reply (`src/web/components/CommentThread.vue:24-29`), so none of these ids can ever be deleted afterward — growth is bounded by the number of distinct agent-touched threads created in the session, the same bound the pre-existing (and likewise never-pruned) `collapsedByCommentId` map already accepts. Flagged for completeness per the review's memory-growth focus, not as a regression.
+**Fix:** None required unless the no-prune convention changes project-wide; if it does, these three sets should follow the same pruning rule.
+
+---
+
+_Reviewed: 2026-12-03T00:00:00Z_
+_Reviewer: the agent (gsd-code-reviewer)_
+_Depth: standard_
