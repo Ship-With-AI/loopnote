@@ -141,6 +141,7 @@ export interface ReviewDraftState {
   completeExport(result: ExportReviewResult): void;
   fail(): void;
   groups(inventory: readonly ChangedFileInventoryEntry[]): CommentGroupSections;
+  observe(draft: ReviewCanonicalDraft): boolean;
   reloadLatest(): void;
   setCommentBuffer(commentId: string, value: string): void;
   setIgnoreStatus(status: LoopnoteIgnoreStatus): void;
@@ -288,6 +289,12 @@ export function createReviewDraftState(initial: ReviewCanonicalDraft): ReviewDra
     },
     groups(inventory) {
       return projectCommentGroups(canonical.comments, inventory);
+    },
+    observe(draft) {
+      if (pending !== null || latestConflict !== null) return false;
+      if (draft.revision === canonical.revision) return false;
+      canonical = freezeCanonical(draft);
+      return true;
     },
     reloadLatest() {
       if (latestConflict === null) return;
