@@ -259,3 +259,37 @@ test('a non-conversation session adds no unread class or glyph to the file-tree 
 
   expect(entries).toEqual([]);
 });
+
+// D-11/WR-01: the shared relative-time ticker is a module-scoped
+// `setInterval(…, 5000)` that only stops once every consumer releases it, so a
+// root-level acquisition would run it for the whole lifetime of a plain review
+// — a new interval where 2.2 had none. Markup assertions cannot see that, so
+// the registration itself is counted.
+type IntervalCountingWindow = Window & { __fiveSecondIntervals?: number };
+
+test('a non-conversation session registers no five-second relative-time interval', async ({ page }) => {
+  await page.addInitScript(() => {
+    const counted: IntervalCountingWindow = window;
+    counted.__fiveSecondIntervals = 0;
+    // This spec typechecks against the Node lib, which models `setInterval` with
+    // Node's own signature and handle type; the wrapper only forwards, so it is
+    // installed through an argument-agnostic view of the real browser function.
+    const nativeSetInterval = window.setInterval.bind(window) as (...args: unknown[]) => unknown;
+    const countedSetInterval = (...args: unknown[]): unknown => {
+      if (args[1] === 5000) counted.__fiveSecondIntervals = (counted.__fiveSecondIntervals ?? 0) + 1;
+      return nativeSetInterval(...args);
+    };
+    window.setInterval = countedSetInterval as typeof window.setInterval;
+  });
+
+  const entries = await openReview(page);
+  await expect(cardFor(page)).toHaveCount(1);
+
+  const registered = await page.evaluate(() => {
+    const counted: IntervalCountingWindow = window;
+    return counted.__fiveSecondIntervals;
+  });
+  expect(registered).toBe(0);
+
+  expect(entries).toEqual([]);
+});

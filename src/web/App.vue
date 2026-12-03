@@ -78,7 +78,7 @@ import {
   detectLivenessTransition,
   type LivenessDisplay,
 } from './model/conversation-liveness.js';
-import { useRelativeTimeTicker } from './composables/useRelativeTimeTicker.js';
+import { useRelativeTimeTicker, type RelativeTimeTicker } from './composables/useRelativeTimeTicker.js';
 import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
@@ -245,14 +245,30 @@ const conversationPolling = useConversationPolling({
 
 const conversationLivenessPayload = shallowRef<ConversationLiveness>();
 const conversationLivenessFailures = ref(0);
-const conversationLivenessTicker = useRelativeTimeTicker();
-const livenessDisplay = computed(() =>
-  deriveLivenessDisplay(
+// WR-01/D-11: the shared five-second ticker is a module-scoped interval that
+// only stops once every consumer releases it, so acquiring it unconditionally
+// here — in the app root, mounted for every session — would run a 5s interval
+// for the whole lifetime of a plain, non-conversation review. It is acquired
+// only while the session reports the conversation capability, and released
+// again the moment that stops being true.
+const conversationLivenessTicker = shallowRef<RelativeTimeTicker>();
+watch(conversationEnabled, (enabled) => {
+  if (enabled) {
+    conversationLivenessTicker.value ??= useRelativeTimeTicker();
+    return;
+  }
+  conversationLivenessTicker.value?.release();
+  conversationLivenessTicker.value = undefined;
+}, { immediate: true });
+const livenessDisplay = computed<LivenessDisplay>(() => {
+  const ticker = conversationLivenessTicker.value;
+  if (ticker === undefined) return { kind: 'none' };
+  return deriveLivenessDisplay(
     conversationLivenessPayload.value,
     conversationLivenessFailures.value,
-    conversationLivenessTicker.now.value,
-  ),
-);
+    ticker.now.value,
+  );
+});
 const previousLivenessDisplay = shallowRef<LivenessDisplay>();
 
 // AGENT-10/D-09: one announcement per actual listening-state flip, through
@@ -397,6 +413,7 @@ const unreadThreadIds = shallowRef<ReadonlySet<string>>(new Set());
 const intersectingCommentIds = shallowRef<ReadonlySet<string>>(new Set());
 let commentIntersectionObserver: IntersectionObserver | undefined;
 let commentMutationObserver: MutationObserver | undefined;
+let observedCommentThreadNodes = new Set<HTMLElement>();
 
 // D-08: a thread counts as "currently viewed" only once it is both expanded
 // and intersecting the viewport (IntersectionObserver, 29-RESEARCH.md Don't
@@ -424,11 +441,35 @@ const unreadCountsByFileId = computed<ReadonlyMap<string, number>>(() => {
   return counts;
 });
 
+// WR-02: an IntersectionObserver holds its targets until they are explicitly
+// unobserved, so re-observing every thread node on each mutation without ever
+// dropping the ones Vue removed would keep every detached thread subtree a
+// developer ever scrolled past alive for the whole session. The previously
+// observed set is diffed against the live one and the departed nodes are
+// unobserved, mirroring `DiffWorkspace.vue`'s own `threadZoneHeights` pruning
+// in `unmountThread`. A node that leaves the DOM also leaves
+// `intersectingCommentIds`: once unobserved it can never deliver the
+// not-intersecting entry that would otherwise clear it, and a thread whose
+// card is gone is not being viewed.
 function syncObservedCommentThreads(): void {
-  if (commentIntersectionObserver === undefined) return;
-  for (const node of document.querySelectorAll<HTMLElement>('.comment-thread[data-comment-id]')) {
-    commentIntersectionObserver.observe(node);
+  const observer = commentIntersectionObserver;
+  if (observer === undefined) return;
+  const live = new Set(document.querySelectorAll<HTMLElement>('.comment-thread[data-comment-id]'));
+  let intersecting = intersectingCommentIds.value;
+  for (const node of observedCommentThreadNodes) {
+    if (live.has(node)) continue;
+    observer.unobserve(node);
+    const commentId = node.dataset.commentId;
+    if (commentId === undefined || !intersecting.has(commentId)) continue;
+    const next = new Set(intersecting);
+    next.delete(commentId);
+    intersecting = next;
   }
+  if (intersecting !== intersectingCommentIds.value) intersectingCommentIds.value = intersecting;
+  for (const node of live) {
+    if (!observedCommentThreadNodes.has(node)) observer.observe(node);
+  }
+  observedCommentThreadNodes = live;
 }
 
 function startCommentVisibilityTracking(): void {
@@ -457,6 +498,7 @@ function stopCommentVisibilityTracking(): void {
   commentMutationObserver?.disconnect();
   commentIntersectionObserver = undefined;
   commentMutationObserver = undefined;
+  observedCommentThreadNodes = new Set();
 }
 
 // D-08: clears a thread's unread mark the moment it becomes viewed — there
@@ -1871,7 +1913,8 @@ onBeforeUnmount(() => {
   stopSupportStatus();
   conversationPolling.stop();
   stopCommentVisibilityTracking();
-  conversationLivenessTicker.release();
+  conversationLivenessTicker.value?.release();
+  conversationLivenessTicker.value = undefined;
 });
 </script>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 
 import { fileTypeMarkFor } from '../../model/file-tree.js';
 import type { VisibleFileTreeLeaf } from '../../model/file-tree.js';
@@ -8,7 +8,7 @@ import type { CommentsTabBucket, CommentsTabRow } from '../../model/comments-tab
 import { projectOrphanedCommentGroup } from '../../model/orphaned-comments.js';
 import { formatRelativeTime } from '../../model/relative-time.js';
 import type { WorkspaceComment } from '../../model/workspace-state.js';
-import { useRelativeTimeTicker } from '../../composables/useRelativeTimeTicker.js';
+import { useRelativeTimeTicker, type RelativeTimeTicker } from '../../composables/useRelativeTimeTicker.js';
 import PathText from '../ui/PathText.vue';
 import ReviewStateBadge from '../ui/ReviewStateBadge.vue';
 import UiIcon, { type UiIconName } from '../ui/UiIcon.vue';
@@ -42,8 +42,24 @@ function toggleWaitingFilter(): void {
   emit('filterToggled', waitingFilterOn.value);
 }
 
-const ticker = useRelativeTimeTicker();
-onBeforeUnmount(() => ticker.release());
+// WR-01/D-11: this tab is mounted for every session, conversation or not, and
+// the ticker's interval is module-scoped and reference-counted — acquiring it
+// unconditionally here would keep a 5s interval alive for the whole lifetime
+// of a plain review. The reply rows that read it only render while
+// `conversation` is true, so the ticker is held for exactly that window.
+const ticker = shallowRef<RelativeTimeTicker>();
+watch(() => props.conversation, (enabled) => {
+  if (enabled) {
+    ticker.value ??= useRelativeTimeTicker();
+    return;
+  }
+  ticker.value?.release();
+  ticker.value = undefined;
+}, { immediate: true });
+onBeforeUnmount(() => {
+  ticker.value?.release();
+  ticker.value = undefined;
+});
 
 // Session-local file-group disclosure state — never lifted to BottomPanel.vue/App.vue,
 // per 24-PATTERNS.md's disclosure-state rule (same precedent as SummarySection.vue:25 /
@@ -92,7 +108,10 @@ function absoluteTime(value: string): string {
 }
 
 function relativeTime(value: string): string {
-  return formatRelativeTime(value, ticker.now.value);
+  // The ticker is held for exactly as long as `conversation` is true, which is
+  // also the only condition under which a reply row — this function's only
+  // caller — renders.
+  return formatRelativeTime(value, ticker.value?.now.value ?? new Date());
 }
 
 function reveal(row: CommentsTabRow, fileId: string): void {
