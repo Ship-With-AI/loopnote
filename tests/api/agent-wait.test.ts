@@ -6,10 +6,18 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import type { PinnedComparison } from '../../src/contracts/comparison.js';
+import type { GroundedExactPatch, PinnedComparison, UncommittedScope } from '../../src/contracts/comparison.js';
 import { comparisonKey } from '../../src/domain/comparison-key.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
-import { createSessionApp, type SessionApp } from '../../src/server/app.js';
+import {
+  createSessionApp,
+  createExactPatchSessionApp,
+  createUncommittedSessionApp,
+  createStandaloneSessionApp,
+  type SessionApp,
+} from '../../src/server/app.js';
+import { AttachedCompletionCoordinator } from '../../src/server/attached-completion.js';
+import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
 
 const token = 't'.repeat(43);
 const agentToken = 'a'.repeat(43);
@@ -23,6 +31,7 @@ const securityMessage =
 
 const apps = new Set<SessionApp>();
 const roots: string[] = [];
+const fixtures: GitFixture[] = [];
 
 function exactPath(value: string) {
   return {
@@ -64,6 +73,12 @@ async function root(): Promise<string> {
   return value;
 }
 
+async function makeFixture(): Promise<GitFixture> {
+  const fixture = await createGitFixture();
+  fixtures.push(fixture);
+  return fixture;
+}
+
 function buildApp(repositoryRoot: string): SessionApp {
   const app = createSessionApp(comparison(repositoryRoot), {
     sessionToken: token,
@@ -82,9 +97,16 @@ function buildApp(repositoryRoot: string): SessionApp {
   return app;
 }
 
+function track(app: SessionApp): SessionApp {
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
 afterEach(async () => {
   await Promise.all([...apps].map(async (app) => app.close()));
   apps.clear();
+  await Promise.all(fixtures.splice(0).map(async (fixture) => fixture.cleanup()));
   await Promise.all(roots.splice(0).map(async (path) => rm(path, { recursive: true, force: true })));
 });
 
@@ -103,6 +125,20 @@ async function postComment(app: FastifyInstance, expectedRevision: number, body:
     headers: browserHeaders,
     payload: { type: 'addComment', expectedRevision, fileId, side: 'head', line, body },
   });
+}
+
+// light-my-request's null socket schedules every response-body write through a real
+// `setImmediate`, and `readEverythingElse` pushes a POST body the same way; under fake
+// timers neither fires on its own. Advancing the fake clock by zero repeatedly drains each
+// hop of that chain without ever advancing virtual time far enough to trip an unrelated
+// real timeout (e.g. the survivor's own 30 s wait).
+async function flushUntilSettled<T>(promise: Promise<T>): Promise<T> {
+  let settled: { value: T } | undefined;
+  void promise.then((value) => { settled = { value }; });
+  while (settled === undefined) {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  return settled.value;
 }
 
 function addedCommentId(response: { json(): unknown }): string {
@@ -353,5 +389,180 @@ describe('event kinds over HTTP (D-05, D-15)', () => {
     expect(body.events).toHaveLength(1);
     expect(body.events[0]!.kind).toBe('reply');
     expect(body.threads[body.events[0]!.threadId]?.state).toBe('open');
+  });
+});
+
+describe('teardown (D-11, D-12, D-17)', () => {
+  test('a disconnecting client detaches only its own waiter and leaves no timer behind, while a concurrent waiter still receives the next event', async () => {
+    const app = buildApp(await root());
+    await app.ready();
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const aborting = app.inject({
+        method: 'GET',
+        url: waitUrl({ timeout: 30 }),
+        headers: agentHeaders,
+        signal: controller.signal,
+      });
+      let survivorDelivered = false;
+      const survivor = app
+        .inject({ method: 'GET', url: waitUrl({ timeout: 30 }), headers: agentHeaders })
+        .then((response) => {
+          survivorDelivered = true;
+          return response;
+        });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(2);
+
+      controller.abort();
+      await expect(aborting).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      expect(survivorDelivered).toBe(false);
+
+      const postedPromise = postComment(app, 0, 'Reaches the survivor.');
+      const posted = await flushUntilSettled(postedPromise);
+      expect(posted.statusCode).toBe(201);
+      const response = await flushUntilSettled(survivor);
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as { events: readonly unknown[] };
+      expect(body.events).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a wait against a session whose attached coordinator is already terminal answers ended immediately', async () => {
+    const coordinator = new AttachedCompletionCoordinator();
+    coordinator.cancel();
+    const app = createSessionApp(comparison(await root()), {
+      sessionToken: token,
+      agentToken,
+      conversationCapable: true,
+      objectReader: {
+        inspect: async () => ({ kind: 'available' as const, objectType: 'blob', size: 12 }),
+        read: async () => ({ kind: 'available' as const, bytes: Buffer.from('before\n') }),
+      },
+      attachedCompletion: {
+        coordinator,
+        storageScope: `agent-${'a'.repeat(32)}`,
+        deliver: async () => true,
+      },
+    });
+    track(app);
+
+    const response = await app.inject({ method: 'GET', url: waitUrl({ timeout: 30 }), headers: agentHeaders });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'ended', cursor: 0 });
+  });
+
+  test('the configured server reports a request timeout of zero, so a hold longer than the header timeout is legal', async () => {
+    const app = buildApp(await root());
+    expect(app.server.requestTimeout).toBe(0);
+  });
+});
+
+async function assertDrainEndsHeldWait(app: SessionApp): Promise<void> {
+  let delivered = false;
+  const held = app
+    .inject({ method: 'GET', url: waitUrl({ timeout: 30 }), headers: agentHeaders })
+    .then((response) => {
+      delivered = true;
+      return response;
+    });
+  // Let the handler's synchronous waiter registration run before closing.
+  const flushed = Promise.withResolvers<void>();
+  setImmediate(flushed.resolve);
+  await flushed.promise;
+  await app.close();
+  // The preClose drain awaits every waiter's response-flushed promise before returning
+  // (D-17): by the time close() has settled, the held response must already be delivered.
+  expect(delivered).toBe(true);
+  const response = await held;
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ status: 'ended', cursor: 0 });
+}
+
+describe('Finish/close drain, one case per session kind (D-11, D-17)', () => {
+  test('revisions session: closing the app ends the held wait with its body fully written', async () => {
+    const app = buildApp(await root());
+    await assertDrainEndsHeldWait(app);
+  });
+
+  test('exact-patch session: closing the app ends the held wait with its body fully written', async () => {
+    const repositoryRoot = await root();
+    const grounded: GroundedExactPatch = {
+      repositoryRoot,
+      objectFormat: 'sha1',
+      scope: {
+        kind: 'exact-patch',
+        digest: 'a'.repeat(64),
+        validationTarget: { kind: 'repository' },
+        submittedByteLength: 42,
+      },
+      changedFiles: [
+        {
+          id: fileId,
+          status: { code: 'M', kind: 'modified', similarity: null },
+          oldMode: '100644',
+          newMode: '100644',
+          oldBlobOid: '4'.repeat(40),
+          newBlobOid: '5'.repeat(40),
+          oldPath: exactPath('src/file.ts'),
+          newPath: exactPath('src/file.ts'),
+          additions: 1,
+          deletions: 1,
+          availability: { kind: 'text' },
+        },
+      ],
+      contents: new Map([
+        [fileId, { preimage: Buffer.from('before\n'), postimage: Buffer.from('after\n') }],
+      ]),
+    };
+    const app = track(await createExactPatchSessionApp(grounded, {
+      sessionToken: token,
+      agentToken,
+      conversationCapable: true,
+      snapshotParent: repositoryRoot,
+    }));
+    await assertDrainEndsHeldWait(app);
+  });
+
+  test('uncommitted session: closing the app ends the held wait with its body fully written', async () => {
+    const fixture = await makeFixture();
+    const scope: UncommittedScope = {
+      kind: 'uncommitted',
+      sourceKind: 'unstaged',
+      repositoryRoot: fixture.root,
+      objectFormat: 'sha1',
+      changedFiles: [],
+    };
+    const app = track(await createUncommittedSessionApp(scope, {
+      sessionToken: token,
+      agentToken,
+      conversationCapable: true,
+      snapshotRoot: await root(),
+    }));
+    await assertDrainEndsHeldWait(app);
+  });
+
+  test('standalone (files) session: closing the app ends the held wait with its body fully written', async () => {
+    const fixture = await makeFixture();
+    const scope: UncommittedScope = {
+      kind: 'uncommitted',
+      sourceKind: 'standalone',
+      repositoryRoot: fixture.root,
+      objectFormat: 'sha1',
+      standaloneArguments: [],
+      changedFiles: [],
+    };
+    const app = track(await createStandaloneSessionApp(scope, {
+      sessionToken: token,
+      agentToken,
+      conversationCapable: true,
+      snapshotRoot: await root(),
+    }));
+    await assertDrainEndsHeldWait(app);
   });
 });

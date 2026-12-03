@@ -160,6 +160,7 @@ export function createSessionApp(
   const security = registerSessionSecurity(app, options);
 
   app.decorate('bindSessionSecurity', security.bind);
+  app.addHook('preClose', async () => { await capabilities.conversation?.endAllWaiters(); });
   app.addHook('onClose', async () => support?.close());
   registerSessionRoutes(app, capabilities);
   void app.register(fastifyStatic, {
@@ -187,6 +188,7 @@ export async function createExactPatchSessionApp(
   const capabilities = await createExactPatchCapabilityRegistry(grounded, snapshot, { ...options, support });
   const security = registerSessionSecurity(app, options);
 
+  app.addHook('preClose', async () => { await capabilities.conversation?.endAllWaiters(); });
   app.addHook('onClose', async () => support?.close());
   app.decorate('bindSessionSecurity', security.bind);
   app.addHook('onClose', async () => snapshot.dispose());
@@ -214,6 +216,7 @@ export async function createUncommittedSessionApp(
   const capabilities = await createUncommittedCapabilityRegistry(scope, snapshot, { ...options, support });
   const security = registerSessionSecurity(app, options);
 
+  app.addHook('preClose', async () => { await capabilities.conversation?.endAllWaiters(); });
   app.addHook('onClose', async () => support?.close());
   app.decorate('bindSessionSecurity', security.bind);
   registerSessionRoutes(app, capabilities);
@@ -240,6 +243,7 @@ export async function createStandaloneSessionApp(
   const capabilities = await createStandaloneCapabilityRegistry(scope, snapshot, { ...options, support });
   const security = registerSessionSecurity(app, options);
 
+  app.addHook('preClose', async () => { await capabilities.conversation?.endAllWaiters(); });
   app.addHook('onClose', async () => support?.close());
   app.decorate('bindSessionSecurity', security.bind);
   registerSessionRoutes(app, capabilities);
