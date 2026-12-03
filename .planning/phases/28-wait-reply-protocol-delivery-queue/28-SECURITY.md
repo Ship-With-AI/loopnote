@@ -1,0 +1,77 @@
+---
+phase: 28-wait-reply-protocol-delivery-queue
+audited: 2026-12-03
+status: secured
+asvs_level: 1
+blocking_threshold: high
+threats_total: 23
+threats_closed: 23
+threats_open: 0
+unregistered_flags: 0
+---
+
+# Phase 28 Security Audit — Wait/Reply Protocol & Delivery Queue
+
+> Threat register assembled from the `<threat_model>` blocks in all four plan
+> files (`28-01-PLAN.md`, `28-02-PLAN.md`, `28-03-PLAN.md`, `28-04-PLAN.md`).
+> No `## Threat Flags` section exists in any of the four SUMMARY.md files — no
+> new attack surface was flagged during execution. Every claim below is
+> re-derived directly from the phase's `feat/test/fix(28-*)` commits
+> (`git log --oneline 7d68875..HEAD -- src tests`), not copied from the plans'
+> mitigation-plan prose. `T-28-SC` (supply-chain, identical across all four
+> plans) is deduplicated into one row, consistent with the Phase 27 precedent.
+
+## Verdict
+
+**SECURED.** All 23 declared threat rows (22 numbered plan-authored IDs plus
+one deduplicated `T-28-SC` supply-chain row) close against the code as it
+stands. No open finding at any severity — in particular none at or above the
+`high` blocking threshold. ASVS L1 depth was exceeded in practice: the
+agent/browser token boundary, the author-authenticity boundary, and the
+frozen-bytes excerpt boundary were each traced end to end across every call
+site (not merely grepped for a keyword).
+
+### Explicit cross-checks requested for this audit
+
+- **Agent token cannot reach browser routes and vice versa:** `src/server/security.ts:73`'s `AGENT_ROUTE_PATTERN` (unchanged by this phase, carried from Phase 27) is tested against `/api/agent/wait` and `/api/agent/reply` (both match, agent-token-only) and `/api/conversation/liveness` (does not match, browser-token-only). Verified structurally and by test (`tests/api/agent-wait.test.ts:251-256`, `tests/api/conversation-liveness.test.ts:488-511`).
+- **Reply body/excerpt text is data only, no path to command execution or file writes:** the agent reply body is stored verbatim as comment text (`src/server/conversation.ts:237-242`) and only ever JSON-serialized back out (`AgentReplyResultSchema`/`AgentWaitResponseSchema`, both `strictObject`s in `src/contracts/api.ts`); the excerpt is a pure string-slice function (`src/server/anchor-excerpt.ts`) with no file access, shell invocation, or write of its own. No code path interprets comment/reply/excerpt text as a path, command, or template.
+- **Reply route cannot set author:** `AgentReplyRequestSchema` (`src/contracts/api.ts:446-452`) is a strict object with exactly `commentId`/`replyId`/`body` — no `author` field is schema-legal — and `src/server/conversation.ts:251` hardcodes `replyAuthor: 'agent'` on every `draftStore.mutate` call from the agent route, never reading it from the request. Test asserts an author-shaped field is rejected outright (`tests/api/agent-reply.test.ts:185-194`).
+- **DoS bounds:** wait timeout 1-600s validated server-side (`src/server/routes.ts:223-226`) and client-side with a slack-bounded abort (`src/cli/agent-conversation-client.ts:51`); event cap 50/response and response byte budget 1MB, always delivering at least one event (`src/server/conversation.ts:76-77,181-190`); reply body 100,000-char/≈400KB-envelope route `bodyLimit` (`src/server/routes.ts:69,252`) plus a client-side accumulate cap before any request (`src/cli/agent-commands.ts:133-148`); CAS retry bounded at 5 attempts with jittered backoff (`src/server/conversation.ts:87-93,244`); per-session waiter set has no admission cap by design but every waiter is removed in a `finally` (timer cleared, listener removed) on every exit path including abort (`src/server/conversation.ts:338-342`, test `tests/api/agent-wait.test.ts:396-419`) — no unbounded growth path found.
+- **No token in argv/stdout/stderr/logs:** the agent token is minted and held only in the session descriptor and the in-memory client (`src/cli/agent-conversation-client.ts:25,55,73`), sent solely as an `Authorization` header, never interpolated into a URL, log line, or child-process argument; CLI diagnostics go through `output()` → `console.error` (stderr), stdout carries only the JSON response body (`src/cli/agent-commands.ts:67-68,99,162-163,217`); the ambiguous-session listing renders only `SessionSummary`'s four fields (`id`/`mode`/`startedAt`/`pid`), a type that structurally excludes the token and port (`src/cli/session-discovery.ts:10-15`, unchanged by this phase). Tests assert token absence in both streams (`tests/cli/agent-commands.test.ts:195,334-366,370,557`).
+- **Session discovery paths not symlink-followable in any new code:** `src/cli/session-discovery.ts` and `src/server/session-descriptor.ts` are unmodified by this phase (absent from the 18-file diff in `git diff --stat 7d68875..HEAD -- src tests`); Phase 27 already closed the symlink/TOCTOU gap on the session descriptor directory (`27-SECURITY.md` T-27-08/T-27-23). This phase introduces no new descriptor read, write, or discovery path.
+
+## Threat Verification
+
+| Threat ID | Status | Category | Severity | Disposition | Evidence |
+|---|---|---|---|---|---|
+| T-28-01 | CLOSED | Spoofing | high | mitigate | `AGENT_ROUTE_PATTERN` (unchanged Phase 27 code) is total over `/api/agent/*`; browser-token-on-agent-wait denial asserted (`tests/api/agent-wait.test.ts:251-256`). |
+| T-28-02 | CLOSED | Information disclosure | high | mitigate | Excerpt hydration (`createThreadHydrator`, `capabilities.ts:392-425`) is wired with the same local `readAnchorSide` that `verifyAnchor` uses, in all four registries (lines 512,527,547; 844,861,879; 1142,1161,1179; 1515,1534,1552) — no relative-image/live-fallback reader involved. Frozen-bytes-under-worktree-overwrite proven per session kind (`tests/api/conversation-excerpt.test.ts:128,174,222,266`). |
+| T-28-03 | CLOSED | Denial of service | medium | mitigate | `MAX_EXCERPT_LINE_CHARS=2000` (`anchor-excerpt.ts:1`); schema bound `lines: z.array(…max(2000)).max(400)` (`contracts/api.ts:410`); `render()` builds one `threads` record keyed by id, never re-serializing a thread per event (`conversation.ts:160-203`). |
+| T-28-04 | CLOSED | Information disclosure | high | mitigate | `runWaitCommand`/`runReplyCommand` route diagnostics to `console.error` (stderr) and only the JSON response to `stdout` (`agent-commands.ts:67-68,99,162-163,217`); the client sends the token only as a bearer header (`agent-conversation-client.ts:55,73`). Real-listening-session test asserts the token is absent from both streams (`tests/cli/agent-commands.test.ts:195,370`). |
+| T-28-05 | CLOSED | Tampering | medium | mitigate | `routes.ts:615-623` calls `recordAccepted` only after `result.kind === 'accepted'`, passing `result.draft` and a commentId derived from that draft; `render()` hydrates event/thread payloads via `hydrateThreads` from the canonical draft (`conversation.ts:162,169-193`), never from request data. |
+| T-28-06 | CLOSED | Spoofing | medium | accept | `session-descriptor.ts`/`session-discovery.ts` are unmodified by this phase (absent from the 18-file diff); Phase 27's permission/owner/symlink mitigation (`27-SECURITY.md` T-27-07/T-27-08/T-27-23) still owns this boundary; no new descriptor read path added. |
+| T-28-SC | CLOSED | Tampering | high | mitigate | Not triggered — `git diff 7d68875..HEAD -- package.json` (and lockfiles) is empty; no package installed by any of the 4 plans. |
+| T-28-07 | CLOSED | Denial of service | medium | mitigate | `wait()`'s `finally` clears the timer, deletes the waiter from the set, and removes the abort listener on every exit path (`conversation.ts:338-342`); before/after leak test on the disconnect path (`tests/api/agent-wait.test.ts:396-419`). |
+| T-28-08 | CLOSED | Denial of service | high | mitigate | `MAX_EVENTS_PER_RESPONSE=50`, `MAX_RESPONSE_BYTES=1_048_576` (`conversation.ts:76-77`); the byte check only runs after the first event is already queued (`events.length > 0` guard, line 181), guaranteeing at least one event per batch. |
+| T-28-09 | CLOSED | Information disclosure | low | mitigate | `deriveEventKind` returns `undefined` for `addReply` unless `replyAuthor === 'developer'` (`conversation.ts:107-108`); `recordAccepted` only logs when `kind !== undefined` (line 211). Per-row assertion: agent reply never named in the wait feed (`tests/api/agent-reply.test.ts:363-406`). |
+| T-28-10 | CLOSED | Denial of service | high | mitigate | Synchronous terminal gate at both `reply()` entry (`conversation.ts:228`) and `wait()` entry (line 303); `preClose` hook calls `endAllWaiters()` in all four `app.ts` session-app factories (lines 163,191,219,246), which resolves every pending waiter with `'ended'` and awaits each response-flush before returning. |
+| T-28-11 | CLOSED | Tampering | low | mitigate | `routes.ts:219-222` rejects a non-safe-integer `after`; `conversation.ts:301-311` clamps `ackedCursor` to `[0, revision]` and treats a cursor ahead of the observed revision as session-start — never replays out of order or advances state on a stale cursor. |
+| T-28-22 | CLOSED | Denial of service | medium | mitigate | `routes.ts:731-734`: on `result.kind === 'recovered'`, `capabilities.conversation?.recordReset(result.draft)` is called, which clears the log, reseeds `revision`/`ackedCursor`, and wakes every current waiter (`conversation.ts:291-297`). |
+| T-28-12 | CLOSED | Spoofing | high | mitigate | `AgentReplyRequestSchema` (`contracts/api.ts:446-452`) is `strictObject({commentId, replyId, body})` — no author field is schema-legal; `conversation.ts:251` hardcodes `replyAuthor: 'agent'`. Author-shaped-field rejection asserted (`tests/api/agent-reply.test.ts:185-194`); stored author is `'agent'` regardless (line 182). |
+| T-28-13 | CLOSED | Denial of service | high | mitigate | `MAX_REPLY_ATTEMPTS=5` (`conversation.ts:87`), jittered `replyBackoffDelayMs` (lines 89-93), `expectedRevision = result.actualRevision` reseeds from the conflict's own report (line 268) rather than a fresh read. Exhaustion-after-5-attempts asserted (`tests/api/agent-reply.test.ts:215-225`). |
+| T-28-14 | CLOSED | Denial of service | high | mitigate | `reply()`'s retry loop calls `options.draftStore.mutate` exactly once per iteration (`conversation.ts:251`), with no nested `draftStore`/queue call inside any callback. |
+| T-28-15 | CLOSED | Denial of service | medium | mitigate | Route-level `bodyLimit: AGENT_REPLY_BODY_LIMIT_BYTES` (100,000 UTF-16 units × 4 + 1,024 envelope bytes) on `POST /api/agent/reply` (`routes.ts:69,252`); client-side `readBoundedUtf8` enforces `MAX_AGENT_REQUEST_BYTES` during accumulation, before any network call (`agent-commands.ts:133-148`). |
+| T-28-16 | CLOSED | Information disclosure | medium | mitigate | `reply <thread>` subcommand takes no body option on the command line (`run.ts:1637-1645`); the body is read only from `--body-file` or stdin (`agent-commands.ts:170-178`). Verified by test that `--body-file` content is used and stdin untouched (`tests/cli/agent-commands.test.ts:397-408`). |
+| T-28-17 | CLOSED | Information disclosure | high | mitigate | `/api/conversation/liveness` is registered outside `/api/agent` (`routes.ts:270-289`), so it fails `AGENT_ROUTE_PATTERN` and is checked against the browser token only (`security.ts:140-148`, unchanged). Both-direction denial asserted (`tests/api/conversation-liveness.test.ts:488-499`). |
+| T-28-18 | CLOSED | Information disclosure | medium | mitigate | `ConversationLivenessSchema` (`contracts/api.ts:471-487`) is a `strictObject` with only `lastCheckedAt`/`inFlight`/`threads[].{commentId,received,awaitingAnswer}` — no cursor, no token field exists. Absence asserted on the serialized response (`tests/api/conversation-liveness.test.ts:504-511`). |
+| T-28-19 | CLOSED | Information disclosure | high | mitigate | `SessionSummary` (`session-discovery.ts:10-15`, unchanged) structurally excludes `port`/`agentToken`; `describeAmbiguousSessions` (`agent-commands.ts:48-53`) renders only `sessionId`/`mode`/`startedAt`/`pid`. Token-absence asserted on the ambiguous-session listing for both subcommands (`tests/cli/agent-commands.test.ts:334-366,557`). |
+| T-28-20 | CLOSED | Tampering | medium | mitigate | Commander's default subcommand-name precedence is pinned by a spawned-binary test: a repository file literally named `wait`/`reply` is shadowed by the subcommand (bare form), while the path-qualified form (`./wait`) reaches the standalone review path instead (`tests/cli/agent-subcommands.test.ts:44-53,70-86`). |
+| T-28-21 | CLOSED | Denial of service | medium | mitigate | Every exit-2 path in `runWaitCommand`/`runReplyCommand` returns before any `stdout` write (`agent-commands.ts:76-79,84-91,183-185,189-197,223-224`); spawned-binary and in-process tests assert empty stdout on every exit-2 case (`tests/cli/agent-subcommands.test.ts:70-77`, `tests/cli/agent-commands.test.ts:334-366`). |
+
+## Accepted Risks Log
+
+- **T-28-06** (medium, Spoofing) — accepted on the basis that this phase adds no new session-descriptor read path; the boundary is owned entirely by Phase 27's permission mask, owner check, and pid liveness probe, already audited and closed in `27-SECURITY.md` (T-27-07, T-27-08, T-27-09, T-27-23).
+
+## Unregistered Flags
+
+None. No `## Threat Flags` section exists in any of the four Phase 28 SUMMARY.md files, and no new attack surface outside the declared trust boundaries was found during this audit (new routes `/api/agent/wait`, `/api/agent/reply`, `/api/conversation/liveness`, and the `wait`/`reply` CLI subcommands are all covered by T-28-01 through T-28-22 above).
