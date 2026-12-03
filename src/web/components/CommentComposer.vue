@@ -70,8 +70,18 @@ const commentDescribedBy = computed(() => [
     <div class="conversation-card__support">
       <p :id="commentSupportId" class="inline-comment-composer__support">Your comment is accepted only after it is saved locally.</p>
       <div v-if="validation || error" :id="commentFeedbackId" class="inline-comment-composer__feedback">
-        <p v-if="validation" class="inline-notice inline-notice--error" role="alert">{{ validation }}</p>
-        <p v-if="error" class="inline-notice inline-notice--error" role="alert">{{ error }}</p>
+        <!-- `.inline-notice` is a `16px minmax(0, 1fr)` grid: text without the
+             `.inline-notice__content` wrapper every other consumer pairs with the
+             icon is auto-placed into the 16px icon column and wraps one or two
+             characters per line. `role="alert"` stays on the notice itself. -->
+        <div v-if="validation" class="inline-notice inline-notice--error" role="alert">
+          <UiIcon name="error" class="inline-notice__icon" />
+          <div class="inline-notice__content"><p>{{ validation }}</p></div>
+        </div>
+        <div v-if="error" class="inline-notice inline-notice--error" role="alert">
+          <UiIcon name="error" class="inline-notice__icon" />
+          <div class="inline-notice__content"><p>{{ error }}</p></div>
+        </div>
       </div>
     </div>
 

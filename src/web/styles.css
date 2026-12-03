@@ -1900,8 +1900,7 @@ h3.conversation-card__identity {
   padding: 0 var(--space-4) var(--space-4);
 }
 
-.conversation-card__support > p,
-.inline-comment-composer__feedback > p {
+.conversation-card__support > p {
   margin: 0;
 }
 

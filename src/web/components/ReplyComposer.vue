@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 
+import UiIcon from './ui/UiIcon.vue';
+
 const props = defineProps<{
   threadId: string;
   threadState: 'open' | 'resolved';
@@ -84,8 +86,18 @@ function onKeydown(event: KeyboardEvent): void {
           {{ threadState === 'resolved' ? 'Replying reopens this thread.' : '⌘Enter to send · Esc to cancel' }}
         </p>
         <div v-if="validation !== undefined || error !== undefined" :id="replyFeedbackId" class="inline-comment-composer__feedback">
-          <p v-if="validation !== undefined" class="inline-notice inline-notice--error" role="alert">{{ validation }}</p>
-          <p v-if="error !== undefined" class="inline-notice inline-notice--error" role="alert">{{ error }}</p>
+          <!-- `.inline-notice` is a `16px minmax(0, 1fr)` grid: text without the
+               `.inline-notice__content` wrapper every other consumer pairs with the
+               icon is auto-placed into the 16px icon column and wraps one or two
+               characters per line. `role="alert"` stays on the notice itself. -->
+          <div v-if="validation !== undefined" class="inline-notice inline-notice--error" role="alert">
+            <UiIcon name="error" class="inline-notice__icon" />
+            <div class="inline-notice__content"><p>{{ validation }}</p></div>
+          </div>
+          <div v-if="error !== undefined" class="inline-notice inline-notice--error" role="alert">
+            <UiIcon name="error" class="inline-notice__icon" />
+            <div class="inline-notice__content"><p>{{ error }}</p></div>
+          </div>
         </div>
       </div>
       <footer class="conversation-card__footer">
