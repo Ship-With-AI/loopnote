@@ -180,6 +180,10 @@ test('Finish review announces the validating-start and completed transitions exa
     revisions: { base: repository.baseRef, head: repository.headRef },
   };
   const running = spawnCli(repository, { request });
+  // Released once the finishing-state assertions below are done. Declared
+  // out here so a failure between the click and the release still lets the
+  // held request through before the packaged CLI is asked to exit.
+  const heldFinish = Promise.withResolvers<void>();
   try {
     const url = await waitForLoopbackUrl(running);
     const page = await browser.newPage();
@@ -196,33 +200,49 @@ test('Finish review announces the validating-start and completed transitions exa
     await expect(finish).toBeVisible();
 
     const before = await liveRegionVersion(page);
+    // `attachedLifecycle` is `'finishing'` only between the click and the
+    // finish response, which the server answers in single-digit
+    // milliseconds — less than the round trips the assertions below need,
+    // so the progress paragraph would be gone before they ran. The route
+    // handler holds the response until they are done and then releases it
+    // unmodified: the request, the announcements and their order are
+    // exactly what they were, only the reply waits.
+    await page.route('**/api/review-completion/finish', async (route) => {
+      await heldFinish.promise;
+      await route.continue();
+    });
     const finished = page.waitForResponse((response) => response.url().includes('/api/review-completion/finish'));
     await finish.click();
 
     await expect(liveRegion(page)).toHaveText('Validating accepted revision 0 and its recorded anchors.');
     expect(await liveRegionVersion(page)).toBe(before + 1);
 
-    // No second live region remains, proven at each lifecycle state in turn
-    // (the progress paragraph only exists while `attachedLifecycle` is
-    // `'finishing'`; the success notice replaces it once completed). A
-    // single evaluate reads both attributes in one round trip, since two
-    // separate polling assertions would straddle the fast finishing ->
-    // completed transition.
-    const progressAttributes = await completion.locator('.attached-completion__progress').evaluate((element) => ({
+    // No second live region: the progress paragraph that replaces the
+    // button while finishing speaks for itself nowhere, so the owner above
+    // stays the only speaker, and it has not spoken twice.
+    const progress = completion.locator('.attached-completion__progress');
+    await expect(progress).toBeVisible();
+    const progressAttributes = await progress.evaluate((element) => ({
       ariaLive: element.getAttribute('aria-live'),
       role: element.getAttribute('role'),
     }));
     expect(progressAttributes.ariaLive).toBeNull();
     expect(progressAttributes.role).toBeNull();
+    expect(await liveRegionVersion(page)).toBe(before + 1);
+
+    heldFinish.resolve();
 
     expect((await finished).status()).toBe(201);
 
     await expect(liveRegion(page)).toHaveText('Review finished.');
     expect(await liveRegionVersion(page)).toBe(before + 2);
     await expect(completion.locator('.inline-notice--success')).not.toHaveAttribute('role');
+    // The finishing paragraph is replaced by that notice, not left beside it.
+    await expect(progress).toHaveCount(0);
 
     await page.close();
   } finally {
+    heldFinish.resolve();
     await stopGeneratedCli(running);
     await repository.cleanup();
   }
