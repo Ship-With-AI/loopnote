@@ -26,6 +26,9 @@ import {
   type AcceptedReviewSnapshotV1,
   type ConversationDeliveryInput,
 } from '../../src/export/review-export.js';
+import type { GroundedExactPatch, UncommittedScope } from '../../src/contracts/comparison.js';
+import { createExactPatchSessionApp, createUncommittedSessionApp, createStandaloneSessionApp } from '../../src/server/app.js';
+import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
 
 const oid = 'a'.repeat(40);
 const commentId = 'comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -254,12 +257,20 @@ const agentToken = 'a'.repeat(43);
 const host = '127.0.0.1:43189';
 const origin = `http://${host}`;
 const fileId = `file_${'f'.repeat(43)}`;
+const patchFileId = `file_${'q'.repeat(43)}`;
 const browserHeaders = { host, origin, authorization: `Bearer ${token}` };
 const agentHeaders = { host, authorization: `Bearer ${agentToken}` };
 const storageScope = `agent-${'a'.repeat(32)}`;
 
 const apps = new Set<FastifyInstance>();
 const roots: string[] = [];
+const fixtures: GitFixture[] = [];
+
+async function makeFixture(): Promise<GitFixture> {
+  const fixture = await createGitFixture();
+  fixtures.push(fixture);
+  return fixture;
+}
 
 function exactPath(value: string) {
   return {
@@ -362,10 +373,322 @@ function buildNotOptedInApp(repositoryRoot: string, delivered: Uint8Array[]): Fa
   return app;
 }
 
+function groundedPatch(repositoryRoot: string): GroundedExactPatch {
+  return {
+    repositoryRoot,
+    objectFormat: 'sha1',
+    scope: {
+      kind: 'exact-patch',
+      digest: 'b'.repeat(64),
+      validationTarget: { kind: 'repository' },
+      submittedByteLength: 42,
+    },
+    changedFiles: [
+      {
+        id: patchFileId,
+        status: { code: 'M', kind: 'modified', similarity: null },
+        oldMode: '100644',
+        newMode: '100644',
+        oldBlobOid: '1'.repeat(40),
+        newBlobOid: '2'.repeat(40),
+        oldPath: exactPath('src/file.ts'),
+        newPath: exactPath('src/file.ts'),
+        additions: 1,
+        deletions: 1,
+        availability: { kind: 'text' },
+      },
+    ],
+    contents: new Map([[patchFileId, { preimage: Buffer.from('before\n'), postimage: Buffer.from('after\n') }]]),
+  };
+}
+
+async function buildPatchApp(delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const repositoryRoot = await root();
+  const app = await createExactPatchSessionApp(groundedPatch(repositoryRoot), {
+    sessionToken: token,
+    agentToken,
+    snapshotParent: repositoryRoot,
+    observePatchTarget: async () => false,
+    conversationCapable: true,
+    agentSession: () => ({ sessionId: 'session_http_fixture', mode: 'revisions' as const, status: 'active' as const }),
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+async function buildNotOptedInPatchApp(delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const repositoryRoot = await root();
+  const app = await createExactPatchSessionApp(groundedPatch(repositoryRoot), {
+    sessionToken: token,
+    snapshotParent: repositoryRoot,
+    observePatchTarget: async () => false,
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+function uncommittedScopeFor(fixture: GitFixture): UncommittedScope {
+  return {
+    kind: 'uncommitted',
+    sourceKind: 'unstaged',
+    repositoryRoot: fixture.root,
+    objectFormat: 'sha1',
+    changedFiles: [],
+  };
+}
+
+async function buildUncommittedApp(scope: UncommittedScope, delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const app = await createUncommittedSessionApp(scope, {
+    sessionToken: token,
+    agentToken,
+    snapshotRoot: await root(),
+    conversationCapable: true,
+    agentSession: () => ({ sessionId: 'session_http_fixture', mode: 'revisions' as const, status: 'active' as const }),
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+async function buildNotOptedInUncommittedApp(scope: UncommittedScope, delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const app = await createUncommittedSessionApp(scope, {
+    sessionToken: token,
+    snapshotRoot: await root(),
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+function standaloneScopeFor(fixture: GitFixture, standaloneArguments: readonly string[]): UncommittedScope {
+  return {
+    kind: 'uncommitted',
+    sourceKind: 'standalone',
+    repositoryRoot: fixture.root,
+    objectFormat: 'sha1',
+    standaloneArguments: [...standaloneArguments],
+    changedFiles: [],
+  };
+}
+
+async function buildStandaloneApp(scope: UncommittedScope, delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const app = await createStandaloneSessionApp(scope, {
+    sessionToken: token,
+    agentToken,
+    snapshotRoot: await root(),
+    conversationCapable: true,
+    agentSession: () => ({ sessionId: 'session_http_fixture', mode: 'revisions' as const, status: 'active' as const }),
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+async function buildNotOptedInStandaloneApp(scope: UncommittedScope, delivered: Uint8Array[]): Promise<FastifyInstance> {
+  const app = await createStandaloneSessionApp(scope, {
+    sessionToken: token,
+    snapshotRoot: await root(),
+    attachedCompletion: {
+      coordinator: createAttachedCompletionCoordinator(),
+      storageScope,
+      deliver: async (bytes) => {
+        delivered.push(bytes);
+        return true;
+      },
+    },
+  });
+  apps.add(app);
+  app.bindSessionSecurity({ expectedHost: host, expectedOrigin: origin });
+  return app;
+}
+
+async function discoverFileId(app: FastifyInstance): Promise<string> {
+  const session = await app.inject({ method: 'GET', url: '/api/session', headers: browserHeaders });
+  // Test-only fixture response: the session route's own schema shape is asserted by the route's
+  // own tests, so this call site only needs the one field it reads.
+  const body = session.json() as { readonly files: ReadonlyArray<{ readonly fileId: string }> };
+  return body.files[0]!.fileId;
+}
+
+// Shared by the three new attached-Finish describe blocks below (exact-patch/uncommitted/
+// standalone): the HTTP sequence that exercises D-01/D-02/D-03 is identical regardless of
+// scope, so it lives in one place rather than three (mirrors the range block above, which
+// predates this plan and is left untouched).
+async function runOptedInConversationFinish(app: FastifyInstance, fileId: string, delivered: Uint8Array[]): Promise<void> {
+  const commentResponse = await app.inject({
+    method: 'POST',
+    url: '/api/draft/mutations',
+    headers: browserHeaders,
+    payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Please look at this.' },
+  });
+  expect(commentResponse.statusCode).toBe(201);
+  const afterComment = DraftMutationResultSchema.parse(commentResponse.json());
+  if (afterComment.kind !== 'accepted') throw new Error('expected the comment mutation to be accepted');
+  const liveCommentId = afterComment.draft.comments.at(-1)!.id;
+
+  const firstReplyResponse = await app.inject({
+    method: 'POST',
+    url: '/api/draft/mutations',
+    headers: browserHeaders,
+    payload: {
+      type: 'addReply',
+      expectedRevision: afterComment.draft.revision,
+      commentId: liveCommentId,
+      replyId: CONVERSATION_FIXTURE_REPLY_IDS.developerFirst,
+      body: 'Can you take a look at this?',
+    },
+  });
+  expect(firstReplyResponse.statusCode).toBe(200);
+
+  const agentReplyResponse = await app.inject({
+    method: 'POST',
+    url: '/api/agent/reply',
+    headers: agentHeaders,
+    payload: { commentId: liveCommentId, replyId: CONVERSATION_FIXTURE_REPLY_IDS.agent, body: 'Looking into it now.' },
+  });
+  expect(agentReplyResponse.statusCode).toBe(200);
+
+  const draftAfterAgentReply = await app.inject({ method: 'GET', url: '/api/draft', headers: browserHeaders });
+  const loadedAfterAgentReply = DraftLoadResponseSchema.parse(draftAfterAgentReply.json());
+  if (loadedAfterAgentReply.kind !== 'current') throw new Error('expected a current draft after the agent reply');
+  const revisionAfterAgentReply = loadedAfterAgentReply.draft.revision;
+
+  const waitResponse = await app.inject({
+    method: 'GET',
+    url: `/api/agent/wait?after=${revisionAfterAgentReply}&timeout=1`,
+    headers: agentHeaders,
+  });
+  expect(waitResponse.statusCode).toBe(200);
+
+  const trailingReplyResponse = await app.inject({
+    method: 'POST',
+    url: '/api/draft/mutations',
+    headers: browserHeaders,
+    payload: {
+      type: 'addReply',
+      expectedRevision: revisionAfterAgentReply,
+      commentId: liveCommentId,
+      replyId: CONVERSATION_FIXTURE_REPLY_IDS.developerTrailing,
+      body: 'Any update?',
+    },
+  });
+  expect(trailingReplyResponse.statusCode).toBe(200);
+  const afterTrailingReply = DraftMutationResultSchema.parse(trailingReplyResponse.json());
+  if (afterTrailingReply.kind !== 'accepted') throw new Error('expected the trailing reply mutation to be accepted');
+
+  const finishResponse = await app.inject({
+    method: 'POST',
+    url: '/api/review-completion/finish',
+    headers: browserHeaders,
+    payload: { expectedRevision: afterTrailingReply.draft.revision },
+  });
+  expect(finishResponse.statusCode).toBe(201);
+  expect(FinishReviewResultSchema.parse(finishResponse.json()).kind).toBe('completed');
+
+  expect(delivered).toHaveLength(1);
+  const document = parseCanonicalReviewExport(delivered[0]!);
+  expect(document.schemaVersion).toBe(7);
+  if (document.schemaVersion !== 7) throw new Error('unreachable');
+  expect(document.conversation.sessionId).toBe('session_http_fixture');
+  expect(document.conversation.lastCheckedAt).not.toBeNull();
+
+  const exportedComment = document.files[0]!.comments[0]!;
+  expect(exportedComment.id).toBe(liveCommentId);
+  expect(exportedComment.agent).toEqual({ received: true, answered: true });
+  expect(exportedComment.replies.map((reply) => reply.id)).toEqual([
+    CONVERSATION_FIXTURE_REPLY_IDS.developerFirst,
+    CONVERSATION_FIXTURE_REPLY_IDS.agent,
+    CONVERSATION_FIXTURE_REPLY_IDS.developerTrailing,
+  ]);
+  expect(exportedComment.replies[0]!.agent).toEqual({ received: true, answered: true });
+  expect(exportedComment.replies[1]!.agent).toBeUndefined();
+  expect(exportedComment.replies[2]!.agent).toEqual({ received: false, answered: false });
+}
+
+async function runNotOptedInConversationFinish(
+  app: FastifyInstance,
+  fileId: string,
+  delivered: Uint8Array[],
+  expectedVersion: number,
+): Promise<void> {
+  const commentResponse = await app.inject({
+    method: 'POST',
+    url: '/api/draft/mutations',
+    headers: browserHeaders,
+    payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'Please look at this.' },
+  });
+  expect(commentResponse.statusCode).toBe(201);
+  const afterComment = DraftMutationResultSchema.parse(commentResponse.json());
+  if (afterComment.kind !== 'accepted') throw new Error('expected the comment mutation to be accepted');
+
+  const finishResponse = await app.inject({
+    method: 'POST',
+    url: '/api/review-completion/finish',
+    headers: browserHeaders,
+    payload: { expectedRevision: afterComment.draft.revision },
+  });
+  expect(finishResponse.statusCode).toBe(201);
+  expect(FinishReviewResultSchema.parse(finishResponse.json()).kind).toBe('completed');
+
+  expect(delivered).toHaveLength(1);
+  const document = parseCanonicalReviewExport(delivered[0]!);
+  expect(document.schemaVersion).toBe(expectedVersion);
+  expect(document).not.toHaveProperty('conversation');
+  for (const file of document.files) {
+    for (const docComment of file.comments) {
+      expect(docComment).not.toHaveProperty('replies');
+      expect(docComment).not.toHaveProperty('agent');
+    }
+  }
+}
+
 afterEach(async () => {
   await Promise.all([...apps].map(async (app) => app.close()));
   apps.clear();
   await Promise.all(roots.splice(0).map(async (p) => rm(p, { recursive: true, force: true })));
+  await Promise.all(fixtures.splice(0).map(async (fixture) => fixture.cleanup()));
 });
 
 describe('attached range Finish (D-01, D-02, D-03)', () => {
@@ -499,5 +822,59 @@ describe('attached range Finish (D-01, D-02, D-03)', () => {
         expect(docComment).not.toHaveProperty('agent');
       }
     }
+  });
+});
+
+describe('attached exact-patch Finish (D-01, D-02, D-03)', () => {
+  test('opted-in session delivers a canonical V7 document with per-message receipt and answered state', async () => {
+    const delivered: Uint8Array[] = [];
+    const app = await buildPatchApp(delivered);
+    await runOptedInConversationFinish(app, patchFileId, delivered);
+  });
+
+  test('a session that did not opt in still delivers V3, byte-identically shaped, with no conversation or reply field', async () => {
+    const delivered: Uint8Array[] = [];
+    const app = await buildNotOptedInPatchApp(delivered);
+    await runNotOptedInConversationFinish(app, patchFileId, delivered, 3);
+  });
+});
+
+describe('attached uncommitted Finish (D-01, D-02, D-03)', () => {
+  test('opted-in session delivers a canonical V7 document with per-message receipt and answered state', async () => {
+    const fixture = await makeFixture();
+    await fixture.write('tracked.txt', 'unstaged edit\n');
+    const delivered: Uint8Array[] = [];
+    const app = await buildUncommittedApp(uncommittedScopeFor(fixture), delivered);
+    const discoveredFileId = await discoverFileId(app);
+    await runOptedInConversationFinish(app, discoveredFileId, delivered);
+  });
+
+  test('a session that did not opt in still delivers V5, byte-identically shaped, with no conversation or reply field', async () => {
+    const fixture = await makeFixture();
+    await fixture.write('tracked.txt', 'unstaged edit\n');
+    const delivered: Uint8Array[] = [];
+    const app = await buildNotOptedInUncommittedApp(uncommittedScopeFor(fixture), delivered);
+    const discoveredFileId = await discoverFileId(app);
+    await runNotOptedInConversationFinish(app, discoveredFileId, delivered, 5);
+  });
+});
+
+describe('attached standalone Finish (D-01, D-02, D-03)', () => {
+  test('opted-in session delivers a canonical V7 document with per-message receipt and answered state', async () => {
+    const fixture = await makeFixture();
+    await fixture.write('a.txt', 'alpha\n');
+    const delivered: Uint8Array[] = [];
+    const app = await buildStandaloneApp(standaloneScopeFor(fixture, ['a.txt']), delivered);
+    const discoveredFileId = await discoverFileId(app);
+    await runOptedInConversationFinish(app, discoveredFileId, delivered);
+  });
+
+  test('a session that did not opt in still delivers V6, byte-identically shaped, with no conversation or reply field', async () => {
+    const fixture = await makeFixture();
+    await fixture.write('a.txt', 'alpha\n');
+    const delivered: Uint8Array[] = [];
+    const app = await buildNotOptedInStandaloneApp(standaloneScopeFor(fixture, ['a.txt']), delivered);
+    const discoveredFileId = await discoverFileId(app);
+    await runNotOptedInConversationFinish(app, discoveredFileId, delivered, 6);
   });
 });

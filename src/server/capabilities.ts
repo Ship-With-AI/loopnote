@@ -72,6 +72,9 @@ import {
   buildReviewExportV5,
   buildReviewExportV6,
   buildReviewExportV7Range,
+  buildReviewExportV7Patch,
+  buildReviewExportV7Uncommitted,
+  buildReviewExportV7Standalone,
   canonicalizeReviewExport,
 } from '../export/review-export.js';
 import { parseCanonicalReviewExport } from '../export/review-export.js';
@@ -908,8 +911,21 @@ export async function createExactPatchCapabilityRegistry(
             const affectedCommentIds = acceptedDraft.comments.filter((comment) => verification[comment.id]?.state !== 'verified').map((comment) => comment.id);
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
-              const bytes = canonicalizeReviewExport(buildReviewExportV3({ acceptedDraft, commentVerification: verification }, patch, new Date().toISOString()));
-              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision };
+              const exportedAt = new Date().toISOString();
+              const snapshotInput = { acceptedDraft, commentVerification: verification };
+              // D-01/Pitfall 3: the delivery projection is read here, beside anchor
+              // verification — inside prepare, never before settle — so received/answered
+              // flags match the exact accepted revision this Finish freezes.
+              const document = options.conversationCapable === true && conversation !== undefined
+                ? buildReviewExportV7Patch(
+                    snapshotInput,
+                    patch,
+                    { sessionId: options.agentSession!().sessionId, ...conversation.deliveryProjection() },
+                    exportedAt,
+                  )
+                : buildReviewExportV3(snapshotInput, patch, exportedAt);
+              const bytes = canonicalizeReviewExport(document);
+              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision, schemaVersion: document.schemaVersion };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -921,7 +937,7 @@ export async function createExactPatchCapabilityRegistry(
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
               const document = parseCanonicalReviewExport(prepared.bytes);
-              if (document.schemaVersion !== 3 || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
+              if (document.schemaVersion !== prepared.schemaVersion || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -1272,19 +1288,31 @@ export async function createUncommittedCapabilityRegistry(
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
               const exportedAt = new Date().toISOString();
-              const bytes = canonicalizeReviewExport(buildReviewExportV5(
-                { acceptedDraft, commentVerification: verification },
-                {
-                  sourceKind,
-                  baseCommitOid: scope.baseCommitOid,
-                  pathspecs: options.requestPathspecs ?? [],
-                  reviewKey,
-                  snapshotChain: snapshotSession.chain,
-                },
-                drift,
-                exportedAt,
-              ));
-              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision };
+              const snapshotInput = { acceptedDraft, commentVerification: verification };
+              // Rule 1 fix: an unstaged comparison carries no base commit; omitting the key
+              // entirely (rather than setting it to `undefined`) keeps canonicalizeReviewExport
+              // happy, which rejects an explicit `undefined` value as a non-I-JSON primitive.
+              const uncommittedScope = {
+                sourceKind,
+                ...(scope.baseCommitOid === undefined ? {} : { baseCommitOid: scope.baseCommitOid }),
+                pathspecs: options.requestPathspecs ?? [],
+                reviewKey,
+                snapshotChain: snapshotSession.chain,
+              };
+              // D-01/Pitfall 3: the delivery projection is read here, beside anchor
+              // verification — inside prepare, never before settle — so received/answered
+              // flags match the exact accepted revision this Finish freezes.
+              const document = options.conversationCapable === true && conversation !== undefined
+                ? buildReviewExportV7Uncommitted(
+                    snapshotInput,
+                    uncommittedScope,
+                    drift,
+                    { sessionId: options.agentSession!().sessionId, ...conversation.deliveryProjection() },
+                    exportedAt,
+                  )
+                : buildReviewExportV5(snapshotInput, uncommittedScope, drift, exportedAt);
+              const bytes = canonicalizeReviewExport(document);
+              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision, schemaVersion: document.schemaVersion };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -1295,7 +1323,7 @@ export async function createUncommittedCapabilityRegistry(
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
               const document = parseCanonicalReviewExport(prepared.bytes);
-              if (document.schemaVersion !== 5 || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
+              if (document.schemaVersion !== prepared.schemaVersion || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -1662,13 +1690,21 @@ export async function createStandaloneCapabilityRegistry(
               reviewKey,
             };
             try {
-              const bytes = canonicalizeReviewExport(buildReviewExportV6(
-                { acceptedDraft, commentVerification: verification },
-                standaloneScope,
-                drift,
-                exportedAt,
-              ));
-              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision };
+              // D-01/Pitfall 3: the delivery projection is read here, beside anchor
+              // verification — inside prepare, never before settle — so received/answered
+              // flags match the exact accepted revision this Finish freezes.
+              const snapshotInput = { acceptedDraft, commentVerification: verification };
+              const document = options.conversationCapable === true && conversation !== undefined
+                ? buildReviewExportV7Standalone(
+                    snapshotInput,
+                    standaloneScope,
+                    drift,
+                    { sessionId: options.agentSession!().sessionId, ...conversation.deliveryProjection() },
+                    exportedAt,
+                  )
+                : buildReviewExportV6(snapshotInput, standaloneScope, drift, exportedAt);
+              const bytes = canonicalizeReviewExport(document);
+              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision, schemaVersion: document.schemaVersion };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -1679,7 +1715,7 @@ export async function createStandaloneCapabilityRegistry(
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
               const document = parseCanonicalReviewExport(prepared.bytes);
-              if (document.schemaVersion !== 6 || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
+              if (document.schemaVersion !== prepared.schemaVersion || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
