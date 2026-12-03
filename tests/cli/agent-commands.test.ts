@@ -304,6 +304,33 @@ describe('runWaitCommand', () => {
     expect(sawAfterKey).toBe(false);
     expect(captured.exitStatuses).toEqual([0]);
   });
+
+  test('a session that has ended writes one JSON object and exits 3', async () => {
+    const captured = capture();
+    const client = stubClient(async () => ({ status: 'ended', cursor: 0 }) satisfies AgentWaitResponse);
+
+    await runWaitCommand(
+      { cwd: '/tmp' },
+      dependenciesFor(captured, { resolveSession: async () => resolvedFor(1, agentToken), client }),
+    );
+
+    expect(captured.exitStatuses).toEqual([3]);
+    expect(captured.chunks).toHaveLength(1);
+  });
+
+  test('no live session found exits 2 with empty stdout, distinct from the ended case\'s exit 3', async () => {
+    const captured = capture();
+    const client = stubClient(vi.fn());
+
+    await runWaitCommand(
+      { cwd: '/tmp' },
+      dependenciesFor(captured, { resolveSession: async () => ({ kind: 'none' }), client }),
+    );
+
+    expect(client.wait).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+  });
 });
 
 describe('runReplyCommand', () => {
@@ -473,6 +500,24 @@ describe('runReplyCommand', () => {
     );
 
     expect(captured.exitStatuses).toEqual([1]);
+    expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('no live session found exits 2 with empty stdout, after the body validates but before any client call', async () => {
+    const captured = capture();
+    const client = stubReplyClient(vi.fn());
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => ({ kind: 'none' }),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(client.reply).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
     expect(captured.chunks).toHaveLength(0);
   });
 });

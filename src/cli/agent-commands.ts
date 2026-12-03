@@ -69,7 +69,7 @@ export async function runWaitCommand(
   const resolved = await resolveSession({ cwd: input.cwd, sessionId: input.session });
   if (resolved.kind === 'none') {
     output('No live session found. Launch a review session first, or pass --session <id>.');
-    setExitStatus(1);
+    setExitStatus(2);
     return;
   }
   if (resolved.kind === 'ambiguous') {
@@ -86,7 +86,7 @@ export async function runWaitCommand(
       timeoutSeconds,
     });
     await stdout(new TextEncoder().encode(`${JSON.stringify(response)}\n`));
-    setExitStatus(0);
+    setExitStatus(response.status === 'ended' ? 3 : 0);
   } catch (error) {
     output(error instanceof Error ? error.message : 'The wait request failed.');
     setExitStatus(1);
@@ -176,7 +176,7 @@ export async function runReplyCommand(
   const resolved = await resolveSession({ cwd: input.cwd, sessionId: input.session });
   if (resolved.kind === 'none') {
     output('No live session found. Launch a review session first, or pass --session <id>.');
-    setExitStatus(1);
+    setExitStatus(2);
     return;
   }
   if (resolved.kind === 'ambiguous') {

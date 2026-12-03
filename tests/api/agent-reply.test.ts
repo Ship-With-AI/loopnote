@@ -430,4 +430,53 @@ describe('the listen-answer-listen loop (D-05, D-15)', () => {
     const replied = await postAgentReply(app, `comment_${'9'.repeat(36)}`, `reply_${'5'.repeat(36)}`, 'Too late.');
     expect(replied.json()).toEqual({ status: 'ended' });
   });
+
+  test('a reply accepted in the one-microtask window around the drain still answers ended to the caller, and the draft write is not lost', async () => {
+    const repositoryRoot = await root();
+    const coordinator = new AttachedCompletionCoordinator();
+    const draftStore = createDraftStore({ repositoryRoot, comparison: PINNED_COMPARISON });
+    let armed = false;
+    // Simulates Finish's `settle` landing in the exact microtask window the reply's own
+    // `mutate` is still resolving in: the underlying write succeeds first, then — before
+    // `reply()`'s post-mutate terminal recheck runs — the coordinator flips terminal.
+    const racingStore: DraftStore = {
+      ...draftStore,
+      async mutate(mutateInput) {
+        const result = await draftStore.mutate(mutateInput);
+        if (armed) coordinator.cancel();
+        return result;
+      },
+    };
+    const app = createSessionApp(comparison(repositoryRoot), {
+      sessionToken: token,
+      agentToken,
+      conversationCapable: true,
+      objectReader: {
+        inspect: async () => ({ kind: 'available' as const, objectType: 'blob', size: 12 }),
+        read: async () => ({ kind: 'available' as const, bytes: Buffer.from('before\n') }),
+      },
+      draftStore: racingStore,
+      attachedCompletion: {
+        coordinator,
+        storageScope: `agent-${'d'.repeat(32)}`,
+        deliver: async () => true,
+      },
+    });
+    track(app);
+    const added = await postComment(app, 0, 'Thread.');
+    const commentId = addedCommentId(added);
+
+    armed = true;
+    const replyId = `reply_${'6'.repeat(36)}`;
+    const response = await postAgentReply(app, commentId, replyId, 'Racing the drain.');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'ended' });
+
+    // The underlying write is not lost even though the caller saw `ended` — it is simply
+    // unreported, exactly as 28-RESEARCH.md Pattern 8 describes.
+    const persisted = await draftStore.load();
+    expect(persisted.comments.find((comment) => comment.id === commentId)?.replies).toEqual([
+      { id: replyId, author: 'agent', body: 'Racing the drain.', createdAt: expect.any(String) },
+    ]);
+  });
 });
