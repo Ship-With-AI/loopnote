@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v2.3
 milestone_name: Code Conversations
 status: Awaiting next milestone
-stopped_at: Phase 30 complete — all phases complete
-last_updated: "2026-12-03T09:49:34.753Z"
+stopped_at: npm 2.3.0 published and verified; no next milestone started
+last_updated: "2026-12-03T18:00:00.000Z"
 last_activity: 2026-12-03
-last_activity_desc: Milestone v2.3 completed and archived
+last_activity_desc: Quick task 261203-fqq published verified npm 2.3.0; temporary release transports revoked
 state_head: b98454d4f18a501541faf24fc5a0814e2bca9780
 progress:
   total_phases: 5
@@ -25,14 +25,14 @@ current_phase_name: Export V7, Markdown & Skill Integration
 See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** A developer can accurately review repository-grounded changes chosen by a developer or coding agent and return precise, drift-detectable feedback the agent can act on.
-**Current focus:** No active milestone. v2.3 Code Conversations closed locally 2026-12-03 (tag `v2.3`, no push, no npm publish). Next: `/gsd:new-milestone`.
+**Current focus:** v2.3 milestone complete; `@shipwithai/loopnote@2.3.0` (threaded agent/developer replies, wait/reply conversation loop) published and independently verified. No next milestone is scoped or active.
 
 ## Current Position
 
 Phase: Milestone v2.3 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-03 — Milestone v2.3 completed and archived
+Last activity: 2026-12-03 — Completed quick task 261203-fqq: verified npm 2.3.0 publication from source bc84c956 through CI run 47082056591/1
 
 
 ## Performance Metrics
@@ -305,6 +305,7 @@ None yet.
 | 261107-g4w | Publish verified Loopnote 2.1.0 through trusted npm workflow | 2026-11-07 | 326c0b5 | Verified | [261107-g4w-publish-loopnote-2-1-0-through-verified-](./quick/261107-g4w-publish-loopnote-2-1-0-through-verified-/) |
 | 261110-l0w | Rendered Markdown: default view for artifacts, adjustable reading width, sticky outline | 2026-11-10 | 0a0be96 | Verified | [261110-l0w-rendered-markdown-default-view-for-artif](./quick/261110-l0w-rendered-markdown-default-view-for-artif/) |
 | 261110-o9e | Publish verified Loopnote 2.2.0 through trusted npm workflow | 2026-11-10 | 801b351 | Verified | [261110-o9e-publish-verified-loopnote-2-2-0-through-](./quick/261110-o9e-publish-verified-loopnote-2-2-0-through-/) |
+| 261203-fqq | Publish verified Loopnote 2.3.0 through trusted npm workflow | 2026-12-03 | bc84c95 | Verified | [261203-fqq-publish-verified-loopnote-2-3-0-through-](./quick/261203-fqq-publish-verified-loopnote-2-3-0-through-/) |
 
 ## Deferred Items
 
@@ -332,11 +333,12 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-03
-Stopped at: Milestone v2.3 completed and archived
+Last session: 2026-12-03T18:00:00.000Z
+Stopped at: npm 2.3.0 published and verified; release receipt recorded, no next milestone started
 Resume file: None
 
 ## Operator Next Steps
 
 
 - Start the next milestone with $gsd-new-milestone
+- npm 2.3.0 is published and verified; temporary release transports are revoked. Release-receipt updates remain local unless separately authorized for pushing.
