@@ -33,6 +33,7 @@ export type ServerCanonicalDraft = Readonly<{
     createdAt: string;
     anchor: Readonly<{ side: 'base' | 'head'; line: number; path: ReviewPathIdentity }>;
     replies?: readonly ReviewReplyProjection[];
+    resolvedAt?: string;
   }>[];
 }>;
 
@@ -50,6 +51,7 @@ export function projectCanonicalDraft(draft: ServerCanonicalDraft): ReviewCanoni
       createdAt: comment.createdAt,
       path: comment.anchor.path,
       ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+      ...(comment.resolvedAt === undefined ? {} : { resolvedAt: comment.resolvedAt }),
     })),
   };
 }

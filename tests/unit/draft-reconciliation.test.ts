@@ -142,6 +142,50 @@ describe('draft reconciliation', () => {
       { status: 'orphaned', fileId: null, exactFile: { kind: 'unavailable' } },
     ]);
   });
+
+  it("carries a comment's replies into the workspace comment, in order", () => {
+    const base = anchor('head', secondPath);
+    const comment = reconcileDraftComment(
+      {
+        ...base,
+        replies: [
+          { id: 'reply_11111111-1111-4111-8111-111111111111', author: 'developer' as const, body: 'Can you clarify?', createdAt: '2026-07-21T01:00:00.000Z' },
+          { id: 'reply_22222222-2222-4222-8222-222222222222', author: 'agent' as const, body: 'Sure, here is why.', createdAt: '2026-07-21T02:00:00.000Z' },
+        ],
+      },
+      [file('file_second', { head: secondPath })],
+    );
+
+    expect(comment.replies).toEqual([
+      { id: 'reply_11111111-1111-4111-8111-111111111111', author: 'developer', body: 'Can you clarify?', createdAt: '2026-07-21T01:00:00.000Z' },
+      { id: 'reply_22222222-2222-4222-8222-222222222222', author: 'agent', body: 'Sure, here is why.', createdAt: '2026-07-21T02:00:00.000Z' },
+    ]);
+  });
+
+  it("carries a resolved comment's resolve time into the workspace comment", () => {
+    const comment = reconcileDraftComment(
+      {
+        id: 'comment_123e4567-e89b-12d3-a456-426614174000',
+        state: 'resolved',
+        body: 'Explain this change.',
+        anchor: anchor('head', secondPath).anchor,
+        createdAt: '2026-07-21T00:00:00.000Z',
+        updatedAt: '2026-07-21T00:00:00.000Z',
+        resolvedAt: '2026-07-21T03:00:00.000Z',
+        verification: { state: 'verified', reason: 'exact-match' },
+      },
+      [file('file_second', { head: secondPath })],
+    );
+
+    expect(comment.state).toBe('resolved');
+    expect(comment.resolvedAt).toBe('2026-07-21T03:00:00.000Z');
+  });
+
+  it('produces a workspace comment with no replies key when the draft comment has none, not an empty array', () => {
+    const comment = reconcileDraftComment(anchor('head', secondPath), [file('file_second', { head: secondPath })]);
+
+    expect('replies' in comment).toBe(false);
+  });
 });
 
 describe('range-aware durable anchor schemas (A-01 back-compat)', () => {

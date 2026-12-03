@@ -49,6 +49,8 @@ function reconcile(comment: DraftComment, index: ExactFileIndex): WorkspaceComme
     createdAt: comment.createdAt,
     status: comment.verification.state,
     recordedAnchor: comment.anchor,
+    ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+    ...(comment.state === 'resolved' ? { resolvedAt: comment.resolvedAt } : {}),
   };
 }
 

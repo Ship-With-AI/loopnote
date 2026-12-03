@@ -1,5 +1,5 @@
 import type { DiffSide } from '../monaco/line-mapping.js';
-import type { DurableAnchorV1Dto } from '../../contracts/draft.js';
+import type { DraftReply, DurableAnchorV1Dto } from '../../contracts/draft.js';
 import type { WorkspaceCommand } from './workspace-command.js';
 export type { WorkspaceCommand } from './workspace-command.js';
 
@@ -25,6 +25,8 @@ export type WorkspaceComment = Readonly<{
   createdAt: string;
   status: WorkspaceCommentStatus;
   recordedAnchor: RecordedAnchorDetails;
+  replies?: readonly DraftReply[];
+  resolvedAt?: string;
 }>;
 
 export type WorkspaceComposer = Readonly<{

@@ -82,6 +82,7 @@ type CanonicalReviewDraft = Readonly<{
     anchor: WorkspaceComment['recordedAnchor'];
     createdAt: string;
     replies?: readonly ReviewReplyProjection[];
+    resolvedAt?: string;
   }>[];
 }>;
 
@@ -224,6 +225,7 @@ const singlePaneHeadOid = computed(() =>
   pinnedSession.value === undefined ? undefined : controlSafeDisplay(pinnedSession.value.head.oid.slice(0, 7)),
 );
 const supportEnabled = computed(() => session.value?.support?.enabled === true);
+const conversationEnabled = computed(() => session.value?.conversation?.enabled === true);
 
 const patchSnapshotUnavailable = computed(() => patchStatus.value?.kind === 'snapshotUnavailable');
 const patchDrifted = computed(() => patchStatus.value?.kind === 'drifted');
@@ -653,7 +655,14 @@ function acceptedWorkspaceComments(
   return draft.comments.flatMap((comment) => {
     const previous = existing.get(comment.id);
     if (previous !== undefined) {
-      return [{ ...previous, state: comment.state, body: comment.body }];
+      const { replies: _previousReplies, resolvedAt: _previousResolvedAt, ...rest } = previous;
+      return [{
+        ...rest,
+        state: comment.state,
+        body: comment.body,
+        ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+        ...(comment.resolvedAt === undefined ? {} : { resolvedAt: comment.resolvedAt }),
+      }];
     }
     return addedComment?.id === comment.id ? [addedComment] : [];
   });
@@ -1778,6 +1787,7 @@ onBeforeUnmount(() => {
             v-else-if="selectedContent !== undefined"
             ref="diffWorkspace"
             :comments="liveWorkspaceComments"
+            :conversation="conversationEnabled"
             :composer="activeComposer"
             :content="selectedContent"
             :mode="activeFileMode"

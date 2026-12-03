@@ -19,6 +19,7 @@ export type ReviewCommentProjection = Readonly<{
   createdAt: string;
   path: ReviewPathIdentity;
   replies?: readonly ReviewReplyProjection[];
+  resolvedAt?: string;
 }>;
 
 export type ChangedFileInventoryEntry = Readonly<{

@@ -37,6 +37,7 @@ const props = withDefaults(defineProps<{
   readingWidth?: ReadingWidthPreset;
   collapsedByCommentId?: ReadonlyMap<string, boolean>;
   editingCommentId?: string;
+  conversation?: boolean;
   commentBuffers?: ReadonlyMap<string, string>;
 }>(), {
   sourceKind: 'range',
@@ -232,6 +233,7 @@ function renderThreads(): void {
       editing: props.editingCommentId === comment.id,
       editText: props.commentBuffers?.get(comment.id) ?? comment.body,
       mutationDisabled: props.mutationsLocked,
+      conversation: props.conversation,
       onResolve: () => emit('resolveComment', comment.id),
       onReopen: () => emit('reopenComment', comment.id),
       onEdit: () => emit('beginEditComment', comment.id),

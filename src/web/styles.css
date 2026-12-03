@@ -2063,6 +2063,49 @@ h3.conversation-card__identity {
   opacity: 1;
 }
 
+.thread-message {
+  padding-block: var(--space-2);
+  padding-inline-start: calc(var(--space-2) + var(--selected-rail-width));
+}
+
+.thread-message + .thread-message {
+  border-block-start: 1px solid var(--border-gap);
+}
+
+.thread-message--agent {
+  border-inline-start: var(--selected-rail-width) solid var(--interactive-accent);
+  padding-inline-start: var(--space-2);
+}
+
+.thread-message__meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-metadata);
+  line-height: var(--line-height-metadata);
+}
+
+.thread-message__author {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.thread-message__body {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--text-primary);
+}
+
+.thread-message__body pre,
+.thread-message__body table {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.thread-message__body :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  margin: var(--space-2) 0 var(--space-1) 0;
+}
+
 .undo-toast-stack {
   position: fixed;
   z-index: 20;
