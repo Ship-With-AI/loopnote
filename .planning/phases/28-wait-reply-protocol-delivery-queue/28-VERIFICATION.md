@@ -1,6 +1,6 @@
 ---
 phase: 28-wait-reply-protocol-delivery-queue
-verified: 2026-12-03T02:00:00Z
+verified: 2026-12-03T09:30:00Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -32,7 +32,7 @@ covered_files:
   - "tests/cli/agent-subcommands.test.ts"
   - "tests/e2e/agent-wait-reply.spec.ts"
   - "tests/unit/conversation-log.test.ts"
-covered_digest: "v4:sha256:def59098582f4875c3de90ae706d649ea434bc243151d745bb521f6a4e7b55ed"
+covered_digest: "v4:sha256:4112294ead059720eaaaaceb33111b6b3a6ac30136b7aa57d6eefcb33d1d5166"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -46,60 +46,60 @@ re_verification:
 # Phase 28: Wait/Reply Protocol & Delivery Queue Verification Report
 
 **Phase Goal:** A running conversation session delivers every new comment and reply to a polling agent process within a caller-bound timeout, accepts the agent's answers, and ends the conversation cleanly at Finish.
-**Verified:** 2026-12-03T02:00:00Z
+**Verified:** 2026-12-03T09:30:00Z
 **Status:** passed
-**Re-verification:** Yes — after `603d346` (admission cap + pre-aborted-signal detach), `8efb0fe`/`974f9cf` (docs/summary corrections, README/usage note, e2e comment fix)
+**Re-verification:** Yes — milestone close; later phases (29, 30) touched 4 files this phase's prior verification covered (`verification.status` flagged `stale`)
 
-## Re-verification Scope
+## Re-verification Scope (milestone close)
 
-Code review landed two security/robustness fixes in `src/server/conversation.ts` (commit `603d346`) after the initial `passed` verification:
+`query verification.status` flagged `src/contracts/api.ts`, `src/server/capabilities.ts`, `src/server/conversation.ts`, `src/server/routes.ts` as changed since the last `28-VERIFICATION.md` commit (`23e4d96`). `git log 23e4d96..HEAD -- <those 4 files>` names exactly three later-phase commits:
 
-1. **`MAX_CONCURRENT_WAITERS = 4`** — admission control on held-open waits per session. At capacity, a new `wait` call releases the *oldest* held waiter with `idle` (the exact outcome its own timer would eventually have produced) rather than growing the waiter set unbounded (a held-connection resource-exhaustion vector: each waiter costs a timer, an abort listener and a socket for up to 600s, on the same process that also serves the browser).
-2. **Pre-aborted-signal detach** — `wait()` now checks `input.signal?.aborted === true` before registering a waiter; an already-aborted `AbortSignal` never replays its `'abort'` event to a listener attached afterwards, so without this check the call would hang for its full timeout with the connection already gone.
+- `2050bc22` feat(29-01): conversation session capability and cheap revision probe
+- `4dde758d` feat(30-01): wire V7 range Finish behind conversation opt-in
+- `968b54ec` feat(30-04): every attached Finish agrees with itself about the version
 
-Both fixes are additive to the already-verified `wait()`/`recordAccepted`/`endAllWaiters` contract — neither changes delivery, cursor, or Finish-drain semantics. The docs commits (`8efb0fe`, `974f9cf`) corrected prior plan-summary prose and added a README/usage note; `974f9cf` also adjusted one e2e-spec comment (no behavior change — the test body is unchanged, confirmed by diff).
+Read the full diff (`git diff 23e4d96..HEAD -- <those 4 files>`) end to end. All of it is additive, consumed by Phase 29/30, and layers on top of Phase 28's existing surface without touching it:
 
-### Truth re-checked: at-least-once delivery still holds for a superseded waiter (D-03)
+- **`src/contracts/api.ts`**: new `ConversationRevisionProbeResponseSchema`, new `SessionConversationCapabilitySchema`, and an optional `conversation` field added to the three session-response schemas (Phase 29's cheap polling flag). `AgentWaitResponseSchema`, `AgentReplyResultSchema`, `ConversationLivenessSchema` — Phase 28's own schemas — are untouched in this diff.
+- **`src/server/conversation.ts`**: `LogEntry` gained a `messageId` field (reply id for `reply` events, comment id otherwise); `RecordAcceptedInput` gained an optional `replyId`; a new `deliveryProjection()` method was added to the coordinator and its return type, computing `{ lastCheckedAt, receivedMessageIds }` for Phase 30's export. **No existing field, branch, or exported function was removed or narrowed** — `recordAccepted`'s append condition (`kind !== undefined && commentId !== undefined && advanced`), `wait()`'s cursor/admission/pre-abort logic, `reply()`'s bounded-CAS loop, and `endAllWaiters()` are byte-identical to the version re-verified at `23e4d96` (confirmed: the diff touches only the `recordAccepted`/`reply` lines that thread the new optional `replyId` through to the new `messageId` field, plus the new `deliveryProjection` function and its registration in the returned object).
+- **`src/server/capabilities.ts`**: each of the 4 `create*CapabilityRegistry` functions now reports `conversation: { enabled: true }` in its session response when `conversationCapable` is set, and the Finish/export-build branch now calls `conversation.deliveryProjection()` to build a V7 export when conversation is capable (else falls back to the pre-existing V2/V3/V5/V6 builder, unchanged). This is Phase 30 consuming the new `deliveryProjection()` surface — it does not alter `createConversationCoordinator`'s construction (still `{ draftStore, hydrateThreads, isTerminal }` at all 4 sites) or `readAnchorSide`/`createThreadHydrator`.
+- **`src/server/routes.ts`**: a new browser-token `GET /api/conversation/revision` route (Phase 29's cheap poll, gated the same way as the existing liveness route) and `replyId` now threaded into the `recordAccepted` call at the browser mutation site. `GET /api/agent/wait`, `POST /api/agent/reply`, and `GET /api/conversation/liveness` — the three routes Phase 28 shipped — are present verbatim; no route signature, guard, or response mapping changed.
 
-**Re-verified ✓.** Read `src/server/conversation.ts:339-354`: the superseded (oldest) waiter is `resolve('idle')`'d with its *own* closure's `suppliedCursor` — identical to what a real timeout would return — so its caller simply calls `wait` again from the same cursor; nothing is marked delivered, nothing is dropped from the log, and the newly-admitted waiter proceeds normally. Confirmed by two new tests, both run live in this session:
-- `tests/unit/conversation-log.test.ts` — *"a superseded caller re-waiting on the same cursor still receives the event it was holding for, and so does every wait that kept its slot"* — proves the superseded caller's re-wait on the unchanged cursor still delivers the event that arrived while it was detached, and every other held/admitted caller also receives it (no duplicate suppression broken, no loss).
-- `tests/unit/conversation-log.test.ts` — *"the wait admitted past the cap releases the oldest held wait as idle ... holds the set at the cap, and leaves no timer or abort listener behind"* — proves the admission invariant itself (set never exceeds 4, released waiter's timer/listener are gone, the admitted one's listener is attached).
-- `tests/api/agent-wait.test.ts` — *"holding one more wait than the cap releases the oldest request, which answers idle with its own cursor while the session keeps serving the rest"* — proves the same invariant over real HTTP (`app.inject`), cross-checked against `/api/conversation/liveness`'s `inFlight` count staying at the cap throughout.
+**Conclusion: none of Phase 28's must-haves are weakened.** The additions give Phase 29/30 new read surface (`deliveryProjection`, the revision probe, the `conversation` capability flag) built *on top of* the coordinator's existing recordAccepted/wait/reply/endAllWaiters/liveness contract; nothing in that contract was edited to accommodate them beyond the additive `messageId`/`replyId` threading, which does not change any already-verified behavior (event-kind derivation, cursor arithmetic, admission cap, CAS retry, terminal gate).
 
-All three ran green in this session (see Behavioral Spot-Checks).
+## Must-Haves / Success Criteria Re-Checked Against Current HEAD
 
-### Pre-aborted-signal detach — re-checked
+| # | Truth (ROADMAP SC) | Still holds? | Evidence at current HEAD |
+|---|---|---|---|
+| 1 | `wait` returns every comment/reply since a cursor with full thread + excerpt | ✓ Yes | `render()`, `readAnchorSide`/`buildAnchorExcerpt` chain unchanged in the diff; `tests/api/agent-wait.test.ts`, `tests/api/conversation-excerpt.test.ts` pass at HEAD |
+| 2 | `idle` on timeout with unchanged cursor; at-least-once, no duplicates | ✓ Yes | `wait()` body unchanged in the diff (only the unrelated `recordAccepted`/`reply` lines touched); `tests/unit/conversation-log.test.ts` cursor/admission-cap tests pass at HEAD |
+| 3 | `reply <thread>` posts from stdin/file, reports accepted reply | ✓ Yes | `reply()`'s CAS loop unchanged except the additive `replyId` passthrough to `recordAccepted`; `tests/api/agent-reply.test.ts`, `tests/cli/agent-commands.test.ts` pass at HEAD |
+| 4 | Automatic session location; ambiguous listing + explicit selection | ✓ Yes | `src/cli/agent-commands.ts`, `src/cli/run.ts` untouched by this diff (not in the moved-files list); `tests/cli/agent-subcommands.test.ts` passes at HEAD |
+| 5 | Finish ends in-flight wait/reply cleanly; exactly one export | ✓ Yes | `endAllWaiters()` unchanged; `src/server/app.ts`'s 4 `preClose` hooks untouched (not in the moved-files list) |
 
-`tests/unit/conversation-log.test.ts` — *"a wait whose signal is already aborted on entry detaches at once, registering no waiter, timer or listener"* — confirms the new entry check returns `undefined` immediately with zero side effects (no timer started, no waiter added, `liveness().inFlight` stays 0). Ran green.
+**Score:** 5/5 — unchanged from the prior verification.
 
-## Behavioral Spot-Checks (this session)
+## Behavioral Spot-Checks (this session — vitest only, per orchestrator instruction; no build/Playwright, dist/ owned by the milestone-close run)
 
 | Check | Command | Result | Status |
 |-------|---------|--------|--------|
-| Focused vitest for the touched/pinning files | `npx vitest run tests/unit/conversation-log.test.ts tests/api/agent-wait.test.ts tests/api/agent-reply.test.ts tests/api/conversation-liveness.test.ts tests/cli/agent-commands.test.ts` | 5 files, 88 tests, all passed | ✓ PASS |
-| Node build | `npm run build:node` | tsc exits 0 | ✓ PASS |
-| Test typecheck (node + web) | `npm run typecheck:tests` | both halves exit 0 | ✓ PASS |
-| Bin + node + web build, cross-process e2e | `npm run build:bin && npm run build:node && npm run build:web && npx playwright test tests/e2e/agent-wait-reply.spec.ts` | 1 passed | ✓ PASS |
+| All 7 phase-28 pinning test files at current HEAD | `npx vitest run tests/api/agent-wait.test.ts tests/api/conversation-excerpt.test.ts tests/cli/agent-commands.test.ts tests/unit/conversation-log.test.ts tests/api/agent-reply.test.ts tests/api/conversation-liveness.test.ts tests/cli/agent-subcommands.test.ts` | 7 files, 101 tests, all passed | ✓ PASS |
 
-(First e2e attempt failed with `ERR_MODULE_NOT_FOUND` for `dist/cli/run.js` because `build:node` was run before `build:bin` in that attempt — `scripts/build-bin.mjs` clears `dist/` before writing its own output, so it must run first. Re-ran in the documented order `build:bin && build:node && build:web`; the spec then passed clean. Not a code regression — a build-order artifact of this re-verification session, noted so it isn't mistaken for a real finding.)
-
-## Unchanged from Initial Verification
-
-All 5 ROADMAP success criteria, all 17 CONTEXT.md decisions, all artifacts, key links and requirements coverage from the initial `passed` verification are unaffected by this diff — `603d346` only adds admission bookkeeping and an early-return guard inside `wait()`; no route, schema, CLI surface, or test file that pins those truths was removed or weakened (all of their original tests still pass, confirmed in the combined 88-test run above, which includes `agent-wait.test.ts`'s and `conversation-log.test.ts`'s full pre-existing suites alongside the 3 new cases). See the initial report's tables for the full truth/artifact/key-link/requirements matrices — reproduced status: all still ✓ VERIFIED / ✓ SATISFIED.
+(101 vs. the 97 at initial verification reflects the admission-cap/pre-abort tests added by the `603d346` fix already covered in the prior re-verification; no test was removed or weakened by the Phase 29/30 diff.)
 
 ### Anti-Patterns Found
 
-None in the diff. `603d346`'s 30 added lines to `conversation.ts` contain no `TBD`/`FIXME`/`XXX`/`TODO`/`HACK`/`PLACEHOLDER` and no disabled tests; the two new test blocks in `agent-wait.test.ts` and `conversation-log.test.ts` are both active (no `.skip`/`.todo`).
+None in the diff. The 156-line Phase 29/30 diff to these 4 files contains no `TBD`/`FIXME`/`XXX`/`TODO`/`HACK`/`PLACEHOLDER` and removes no test.
 
 ### Human Verification Required
 
-N/A — same infrastructure/protocol phase rationale as the initial verification; the two new invariants (admission cap, pre-abort detach) both have passing behavioral tests exercising the actual state transition, not presence alone.
+N/A — same infrastructure/protocol rationale as prior verifications; nothing in this diff introduces a new Phase-28-owned behavior-dependent truth.
 
 ### Gaps Summary
 
-None. Re-verification confirms the review/security fixes are correctly wired, preserve at-least-once delivery for a superseded waiter, and introduce no regression in any previously-verified truth, artifact, or key link.
+None. All 5 ROADMAP success criteria, all 17 CONTEXT.md decisions, and the admission-cap/pre-abort fixes from the prior re-verification still hold verbatim at current HEAD. The 4 flagged files changed only to add Phase 29/30 surface (`deliveryProjection`, the revision probe, the `conversation` capability flag, V7 export wiring) layered on top of Phase 28's unmodified coordinator/route contract.
 
 ---
 
-_Verified: 2026-12-03T02:00:00Z (re-verification)_
+_Verified: 2026-12-03T09:30:00Z (re-verification, milestone close)_
 _Verifier: Verify28 (gsd-verifier)_
