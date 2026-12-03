@@ -35,7 +35,7 @@ this repo's Phase 30 only prepares the skill's source change.
 - [x] **Phase 26: Reply Data Model & Draft Mutation** - Comments gain a durable, ordered reply thread with explicit resolve/reopen/delete legality rules.
 - [x] **Phase 27: Agent Capability & Session Discovery** - A narrowly-scoped agent credential and session descriptor let a second CLI process reach an opted-in session. (completed 2026-12-02)
 - [x] **Phase 28: Wait/Reply Protocol & Delivery Queue** - `loopnote wait`/`loopnote reply` deliver and answer new comments through a bounded, cursor-based long poll. (completed 2026-12-03)
-- [ ] **Phase 29: Conversation UI** - The developer sees and replies to the agent live inside the workbench, with authorship, timing, and unread state visible.
+- [x] **Phase 29: Conversation UI** - The developer sees and replies to the agent live inside the workbench, with authorship, timing, and unread state visible. (completed 2026-12-03)
 - [ ] **Phase 30: Export V7, Markdown & Skill Integration** - Finish produces a full conversation export and the marketplace skill drives the wait→reply loop across runtimes.
 
 ## Phase Details
@@ -91,13 +91,13 @@ Plans:
   3. An agent reply appears in the open browser within 5 seconds with no reload and without disturbing an in-progress composer, and renders as Markdown through the existing hardened pipeline.
   4. When an agent reply lands in a thread the developer is not viewing, the file tree and Comments tab show an unread badge until the developer opens that thread.
   5. The developer can see whether the agent is listening (when it last checked for comments) and which threads are waiting for an agent answer.
-**Plans**: 5 plans
+**Plans**: 5/5 plans complete
 Plans:
-- [ ] 29-01-PLAN.md — Conversation session flag, replies carried through every projection, safe background merge, first rendered reply
-- [ ] 29-02-PLAN.md — Inline thread message list, contained growth, hardened Markdown, reply composer and the prevented refusals
-- [ ] 29-03-PLAN.md — Two-second visibility-gated poll, composer-safe merge, unread set and file-tree badges
-- [ ] 29-04-PLAN.md — Comments-tab reply rows, unread and new-reply markers, waiting-for-agent filter
-- [ ] 29-05-PLAN.md — Agent liveness status-bar item, real-process agent-reply e2e, non-conversation invariance proof
+- [x] 29-01-PLAN.md — Conversation session flag, replies carried through every projection, safe background merge, first rendered reply
+- [x] 29-02-PLAN.md — Inline thread message list, contained growth, hardened Markdown, reply composer and the prevented refusals
+- [x] 29-03-PLAN.md — Two-second visibility-gated poll, composer-safe merge, unread set and file-tree badges
+- [x] 29-04-PLAN.md — Comments-tab reply rows, unread and new-reply markers, waiting-for-agent filter
+- [x] 29-05-PLAN.md — Agent liveness status-bar item, real-process agent-reply e2e, non-conversation invariance proof
 **UI hint**: yes
 
 ### Phase 30: Export V7, Markdown & Skill Integration
@@ -127,7 +127,7 @@ Plans:
 | 26. Reply Data Model & Draft Mutation | 1/1 | Complete | 2026-12-02 |
 | 27. Agent Capability & Session Discovery | 4/4 | Complete    | 2026-12-02 |
 | 28. Wait/Reply Protocol & Delivery Queue | 4/4 | Complete    | 2026-12-03 |
-| 29. Conversation UI | 0/TBD | Not started | - |
+| 29. Conversation UI | 5/5 | Complete    | 2026-12-03 |
 | 30. Export V7, Markdown & Skill Integration | 0/TBD | Not started | - |
 
 ## Backlog

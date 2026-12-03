@@ -10,17 +10,17 @@ Research: `.planning/research/SUMMARY.md`. IDs continue each category's numberin
 
 ### Conversation Threads
 
-- [ ] **THREAD-10**: In a conversation session, the developer can reply in any comment thread; replies are listed in order under the original comment in both the inline thread and the Comments tab.
-- [ ] **THREAD-11**: Every message in a thread shows whether the developer or the agent wrote it, and when.
-- [ ] **THREAD-12**: An agent reply appears in the open browser within 5 seconds without a reload and without disturbing an in-progress composer.
-- [ ] **THREAD-13**: Reply bodies render as Markdown through the existing hardened Markdown pipeline under the production CSP.
-- [ ] **THREAD-14**: When an agent reply lands in a thread the developer is not viewing, the file tree and Comments tab show an unread badge until the developer opens that thread.
+- [x] **THREAD-10**: In a conversation session, the developer can reply in any comment thread; replies are listed in order under the original comment in both the inline thread and the Comments tab.
+- [x] **THREAD-11**: Every message in a thread shows whether the developer or the agent wrote it, and when.
+- [x] **THREAD-12**: An agent reply appears in the open browser within 5 seconds without a reload and without disturbing an in-progress composer.
+- [x] **THREAD-13**: Reply bodies render as Markdown through the existing hardened Markdown pipeline under the production CSP.
+- [x] **THREAD-14**: When an agent reply lands in a thread the developer is not viewing, the file tree and Comments tab show an unread badge until the developer opens that thread.
 - [x] **THREAD-15**: The developer can resolve and reopen threads that have replies; an agent reply to a resolved thread is accepted, the thread stays resolved, and it is flagged as having a new reply.
 - [x] **THREAD-16**: Deleting a comment that has replies is refused with a message pointing to Resolve; comments without replies delete (with Undo) as today.
 
 ### Agent Presence & Authority
 
-- [ ] **AGENT-10**: The developer can see whether the agent is listening (when it last checked for comments) and which threads are waiting for an agent answer.
+- [x] **AGENT-10**: The developer can see whether the agent is listening (when it last checked for comments) and which threads are waiting for an agent answer.
 - [x] **AGENT-11**: The agent can only post replies: requests made with the agent credential to create, edit, delete, resolve, or reopen comments, or to change the summary or Finish, are rejected by the server.
 - [x] **AGENT-12**: The agent credential is distinct from the browser session token — each is rejected on the other's routes — and it never appears in process arguments, URLs, stderr, or logs.
 
@@ -82,12 +82,12 @@ Which phases cover which requirements. Filled by the roadmap.
 | PROTO-04 | Phase 28 | Complete |
 | PROTO-05 | Phase 28 | Complete |
 | PROTO-06 | Phase 28 | Complete |
-| THREAD-10 | Phase 29 | Pending |
-| THREAD-11 | Phase 29 | Pending |
-| THREAD-12 | Phase 29 | Pending |
-| THREAD-13 | Phase 29 | Pending |
-| THREAD-14 | Phase 29 | Pending |
-| AGENT-10 | Phase 29 | Pending |
+| THREAD-10 | Phase 29 | Complete |
+| THREAD-11 | Phase 29 | Complete |
+| THREAD-12 | Phase 29 | Complete |
+| THREAD-13 | Phase 29 | Complete |
+| THREAD-14 | Phase 29 | Complete |
+| AGENT-10 | Phase 29 | Complete |
 | EXP-09 | Phase 30 | Pending |
 | EXP-10 | Phase 30 | Pending |
 | EXP-11 | Phase 30 | Pending |

@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v2.3
 milestone_name: Code Conversations
-current_phase: 29
-current_phase_name: Conversation UI
+current_phase: 30
+current_phase_name: Export V7, Markdown & Skill Integration
 status: executing
-stopped_at: Phase 28 complete, ready to execute Phase 29
-last_updated: "2026-12-03T02:00:53.042Z"
+stopped_at: Phase 29 complete, ready to execute Phase 30
+last_updated: "2026-12-03T05:57:25.925Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 28 complete, transitioned to Phase 29
-state_head: 23e4d9644e4027ae8673c9577a2d116ab7702daa
+last_activity_desc: Phase 29 complete, transitioned to Phase 30
+state_head: 51f9f1b9595f751b14bad00144e0e31176d52f77
 progress:
   total_phases: 5
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 19
-  completed_plans: 9
-  percent: 47
+  completed_plans: 14
+  percent: 74
 ---
 
 # Project State
@@ -29,12 +29,12 @@ See: .planning/PROJECT.md (updated 2026-12-02)
 
 ## Current Position
 
-Phase: 29 of 30 (Conversation UI)
+Phase: 30 of 30 (Export V7, Markdown & Skill Integration)
 Plan: Not started
 Status: Ready to execute
-Last activity: 2026-12-03 — Phase 28 complete, transitioned to Phase 29
+Last activity: 2026-12-03 — Phase 29 complete, transitioned to Phase 30
 
-Progress: [█████░░░░░] 47%
+Progress: [███████░░░] 74%
 
 
 ## Performance Metrics
@@ -327,7 +327,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-12-02
-Stopped at: Phase 28 complete, ready to execute Phase 29
+Stopped at: Phase 29 complete, ready to execute Phase 30
 Resume file: None
 
 ## Operator Next Steps
