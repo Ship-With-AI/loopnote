@@ -62,7 +62,7 @@ import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.j
 import { cycleReadingWidth, type ReadingWidthPreset } from './model/reading-width.js';
 import type { HeadingEntry } from './model/rendered-markdown-blocks.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
-import type { DraftMutationRequest } from '../contracts/api.js';
+import type { DraftMutationRequest, DraftMutationResult } from '../contracts/api.js';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
 import UndoToast from './components/UndoToast.vue';
 import PathText from './components/ui/PathText.vue';
@@ -71,6 +71,7 @@ import { createFileTreeModel } from './model/file-tree.js';
 import { projectOrphanedCommentGroup } from './model/orphaned-comments.js';
 import { flattenThreadOrder, nextThread, previousThread } from './model/thread-order.js';
 import { resolvePathToFileId } from './model/refresh-resolution.js';
+import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
   revision: number;
@@ -345,6 +346,8 @@ const editingCommentId = ref<string>();
 const locallyHiddenCommentIds = ref(new Set<string>());
 const pendingUndos = ref<readonly { commentId: string }[]>([]);
 const pendingDeletes = new Map<string, { readonly timeoutId: ReturnType<typeof setTimeout> }>();
+const conversationUnavailable = ref(false);
+const undoRaceNoticeCommentIds = shallowRef(new Set<string>());
 
 const liveWorkspaceComments = computed(() =>
   workspaceComments.value.filter((comment) => !locallyHiddenCommentIds.value.has(comment.id)),
@@ -801,35 +804,68 @@ function announceCommentCounts(draft: CanonicalReviewDraft, prefix: string): voi
   announce(`${prefix} ${open} open, ${draft.comments.length - open} resolved.`);
 }
 
+function markUndoRaceNotice(commentId: string): void {
+  undoRaceNoticeCommentIds.value = new Set([...undoRaceNoticeCommentIds.value, commentId]);
+}
+
+// D-06's undo-race notice clears when the thread's state changes (resolve/
+// reopen) or the developer posts a reply in it — never on any other
+// mutation, and never by itself on a timer (29-UI-SPEC.md § Thread States).
+function clearUndoRaceNotice(commentId: string): void {
+  if (!undoRaceNoticeCommentIds.value.has(commentId)) return;
+  const next = new Set(undoRaceNoticeCommentIds.value);
+  next.delete(commentId);
+  undoRaceNoticeCommentIds.value = next;
+}
+
 function mutateReview(
   request: DraftMutationRequest,
   successfulBuffer?: 'summary' | string,
   deleteRetryAvailable = true,
+  onSettled?: (result: DraftMutationResult | undefined) => void,
 ): void {
-  if (attachedMutationLocked.value || reviewState === undefined || sessionClient === undefined || !reviewState.start(mutationOperation(request))) return;
+  if (attachedMutationLocked.value || reviewState === undefined || sessionClient === undefined || !reviewState.start(mutationOperation(request))) {
+    onSettled?.(undefined);
+    return;
+  }
   reviewFailure.value = null;
   refreshReviewSnapshot();
   void sessionClient.mutate(request).then((result) => {
     if (result.kind === 'accepted') {
       reviewFailure.value = null;
+      const replyReopenedThread = request.type === 'addReply'
+        && reviewDraft.value?.canonical.comments.find((comment) => comment.id === request.commentId)?.state === 'resolved';
       acceptReviewDraft(result.draft, successfulBuffer);
       if (isAttachedSession.value && attachedLifecycle.value === 'retryableFailure') {
         attachedResult.value = undefined;
         attachedLifecycle.value = 'waiting';
       }
-      const open = result.draft.comments.filter((comment) => comment.state === 'open').length;
-      const resolved = result.draft.comments.length - open;
-      announce(
-        request.type === 'setSummary'
-          ? 'Summary saved locally.'
-          : request.type === 'resolveComment'
-            ? `Comment resolved. ${open} open, ${resolved} resolved.`
-            : request.type === 'reopenComment'
-              ? `Comment reopened. ${open} open, ${resolved} resolved.`
-              : request.type === 'deleteComment'
-                ? `Comment deleted. ${open} open, ${resolved} resolved.`
-                : 'Comment saved locally.',
-      );
+      if ('commentId' in request
+        && (request.type === 'resolveComment' || request.type === 'reopenComment' || request.type === 'addReply')) {
+        clearUndoRaceNotice(request.commentId);
+      }
+      if (replyReopenedThread === true) {
+        // One action, one announcement (UI-SPEC § Announcements): the reopen
+        // wording is the shipped one, and "Reply saved locally." is suppressed.
+        announceCommentCounts(result.draft, 'Comment reopened.');
+      } else {
+        const open = result.draft.comments.filter((comment) => comment.state === 'open').length;
+        const resolved = result.draft.comments.length - open;
+        announce(
+          request.type === 'setSummary'
+            ? 'Summary saved locally.'
+            : request.type === 'resolveComment'
+              ? `Comment resolved. ${open} open, ${resolved} resolved.`
+              : request.type === 'reopenComment'
+                ? `Comment reopened. ${open} open, ${resolved} resolved.`
+                : request.type === 'deleteComment'
+                  ? `Comment deleted. ${open} open, ${resolved} resolved.`
+                  : request.type === 'addReply'
+                    ? 'Reply saved locally.'
+                    : 'Comment saved locally.',
+        );
+      }
+      onSettled?.(result);
       return;
     }
     if (result.kind === 'revisionConflict') {
@@ -853,12 +889,16 @@ function mutateReview(
           return;
         }
         revealLocallyHiddenComment(request.commentId);
-        if (resolution === 'threadHasReplies') announce(THREAD_HAS_REPLIES_NOTICE);
+        if (resolution === 'threadHasReplies') {
+          announce(THREAD_HAS_REPLIES_NOTICE);
+          markUndoRaceNotice(request.commentId);
+        }
       }
       reviewFailure.value = null;
       latestConflictDraft = result.latest;
       reviewState?.conflict(projectCanonicalDraft(result.latest), request.expectedRevision);
       refreshReviewSnapshot();
+      onSettled?.(result);
       return;
     }
     if (result.kind === 'threadHasReplies' && request.type === 'deleteComment') {
@@ -866,16 +906,41 @@ function mutateReview(
       reviewState?.fail();
       refreshReviewSnapshot();
       announce(THREAD_HAS_REPLIES_NOTICE);
+      markUndoRaceNotice(request.commentId);
+      onSettled?.(result);
       return;
     }
     reviewFailure.value = mutationFailure(request);
     reviewState?.fail();
     refreshReviewSnapshot();
+    onSettled?.(result);
   }).catch(() => {
     reviewFailure.value = mutationFailure(request);
     reviewState?.fail();
     refreshReviewSnapshot();
+    onSettled?.(undefined);
   });
+}
+
+function sendReply(commentId: string, replyId: string, body: string): Promise<SendReplyOutcome> {
+  const expectedRevision = reviewDraft.value?.canonical.revision ?? 0;
+  const { promise, resolve } = Promise.withResolvers<SendReplyOutcome>();
+  mutateReview(
+    { type: 'addReply', expectedRevision, commentId, replyId, body },
+    undefined,
+    true,
+    (result) => {
+      if (result?.kind === 'accepted') {
+        resolve('accepted');
+      } else if (result?.kind === 'conversationUnavailable') {
+        conversationUnavailable.value = true;
+        resolve('sessionEnded');
+      } else {
+        resolve('failed');
+      }
+    },
+  );
+  return promise;
 }
 
 function saveSummary(): void {
@@ -1788,6 +1853,9 @@ onBeforeUnmount(() => {
             ref="diffWorkspace"
             :comments="liveWorkspaceComments"
             :conversation="conversationEnabled"
+            :conversation-unavailable="conversationUnavailable"
+            :undo-race-notice-comment-ids="undoRaceNoticeCommentIds"
+            :send-reply="sendReply"
             :composer="activeComposer"
             :content="selectedContent"
             :mode="activeFileMode"

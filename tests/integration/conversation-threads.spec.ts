@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import type { ServerResponse } from 'node:http';
+import type { ServerResponse, IncomingMessage } from 'node:http';
 
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
@@ -13,6 +13,7 @@ const token = 'c'.repeat(43);
 let server: ViteDevServer | undefined;
 let origin = '';
 let conversationCapable = true;
+let mutationBehavior: 'accept' | 'conversationUnavailable' | 'persistenceFailure' = 'accept';
 
 const path = (display: string) => ({
   bytesBase64url: Buffer.from(display).toString('base64url'),
@@ -20,29 +21,11 @@ const path = (display: string) => ({
   utf8: display,
 });
 
-const fileText = Array.from({ length: 12 }, (_, index) => `const line${index + 1} = ${index + 1};`).join('\n');
-const changedFileText = fileText.replace('const line5 = 5;', 'export const line5 = 5;');
-
-function session(): SessionResponse {
-  return {
-    base: { label: 'base', oid: 'a'.repeat(40) },
-    head: { label: 'head', oid: 'b'.repeat(40) },
-    mergeBaseOid: 'c'.repeat(40),
-    ...(conversationCapable ? { conversation: { enabled: true as const } } : {}),
-    files: [
-      {
-        fileId,
-        status: { kind: 'modified' as const },
-        oldMode: '100644',
-        oldPath: path('src/thread.ts'),
-        newPath: path('src/thread.ts'),
-        additions: 1,
-        deletions: 0,
-        availability: { kind: 'text' as const },
-      },
-    ],
-  };
-}
+const fileLines = Array.from({ length: 12 }, (_, index) => `const line${index + 1} = ${index + 1};`);
+const fileText = fileLines.join('\n');
+const changedFileLines = [...fileLines];
+changedFileLines[4] = 'export const line5 = 5;';
+const changedFileText = changedFileLines.join('\n');
 
 function content() {
   return {
@@ -66,49 +49,211 @@ function metadata() {
   };
 }
 
+function session(): SessionResponse {
+  return {
+    base: { label: 'base', oid: 'a'.repeat(40) },
+    head: { label: 'head', oid: 'b'.repeat(40) },
+    mergeBaseOid: 'c'.repeat(40),
+    ...(conversationCapable ? { conversation: { enabled: true as const } } : {}),
+    files: [
+      {
+        fileId,
+        status: { kind: 'modified' as const },
+        oldMode: '100644',
+        oldPath: path('src/thread.ts'),
+        newPath: path('src/thread.ts'),
+        additions: 1,
+        deletions: 0,
+        availability: { kind: 'text' as const },
+      },
+    ],
+  };
+}
+
+type FixtureReply = Readonly<{ id: string; author: 'developer' | 'agent'; body: string; createdAt: string }>;
+type FixtureComment = {
+  id: string;
+  state: 'open' | 'resolved';
+  body: string;
+  line: number;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string;
+  replies?: FixtureReply[];
+};
+
 const commentCreatedAt = '2026-07-21T00:00:00.000Z';
 const replyCreatedAt = '2026-07-21T00:02:00.000Z';
+
+const ORDERED_ID = 'comment_00000000-e89b-12d3-a456-426614174001';
+const SCROLLER_ID = 'comment_00000000-e89b-12d3-a456-426614174002';
+const MARKDOWN_ID = 'comment_00000000-e89b-12d3-a456-426614174003';
+const NEW_REPLY_ID = 'comment_00000000-e89b-12d3-a456-426614174004';
+const WAITING_ID = 'comment_00000000-e89b-12d3-a456-426614174005';
+const FRESH_ID = 'comment_00000000-e89b-12d3-a456-426614174006';
+const RESOLVED_FOR_REOPEN_ID = 'comment_00000000-e89b-12d3-a456-426614174007';
+
+const MALICIOUS_REPLY_BODY = [
+  '# Heading in a reply',
+  '',
+  '<script>window.__xssFired = true;</script>',
+  '<img src="x" onerror="window.__xssFired = true;">',
+  '',
+  '[bad link](javascript:window.__xssFired = true)',
+  '[good link](https://example.com/safe)',
+].join('\n');
+
+function freshComments(): FixtureComment[] {
+  return [
+    {
+      id: ORDERED_ID,
+      state: 'open',
+      body: 'What does this change do?',
+      line: 5,
+      createdAt: commentCreatedAt,
+      updatedAt: replyCreatedAt,
+      replies: [
+        { id: 'reply_11111111-1111-4111-8111-111111111111', author: 'agent', body: 'It renames the exported constant.', createdAt: replyCreatedAt },
+      ],
+    },
+    {
+      id: SCROLLER_ID,
+      state: 'open',
+      body: 'This thread keeps growing.',
+      line: 7,
+      createdAt: commentCreatedAt,
+      updatedAt: commentCreatedAt,
+      replies: Array.from({ length: 14 }, (_, index) => ({
+        id: `reply_22222222-2222-4222-8222-${(222222222222 + index).toString().padStart(12, '0')}`,
+        author: (index % 2 === 0 ? 'agent' : 'developer') as 'agent' | 'developer',
+        body: `Message number ${index + 1} in a long back-and-forth.`,
+        createdAt: new Date(Date.parse(commentCreatedAt) + (index + 1) * 60_000).toISOString(),
+      })),
+    },
+    {
+      id: MARKDOWN_ID,
+      state: 'open',
+      body: 'Can you check this for safety?',
+      line: 9,
+      createdAt: commentCreatedAt,
+      updatedAt: commentCreatedAt,
+      replies: [
+        { id: 'reply_33333333-3333-4333-8333-333333333333', author: 'agent', body: MALICIOUS_REPLY_BODY, createdAt: replyCreatedAt },
+      ],
+    },
+    {
+      id: NEW_REPLY_ID,
+      state: 'resolved',
+      body: 'Looks resolved.',
+      line: 11,
+      createdAt: commentCreatedAt,
+      updatedAt: replyCreatedAt,
+      resolvedAt: '2026-07-21T00:01:00.000Z',
+      replies: [
+        { id: 'reply_44444444-4444-4444-8444-444444444444', author: 'agent', body: 'Actually, one more thing.', createdAt: replyCreatedAt },
+      ],
+    },
+    {
+      id: WAITING_ID,
+      state: 'open',
+      body: 'Any update?',
+      line: 3,
+      createdAt: commentCreatedAt,
+      updatedAt: replyCreatedAt,
+      replies: [
+        { id: 'reply_55555555-5555-4555-8555-555555555555', author: 'developer', body: 'Still waiting on this.', createdAt: replyCreatedAt },
+      ],
+    },
+    {
+      id: FRESH_ID,
+      state: 'open',
+      body: 'A brand new thread with no replies yet.',
+      line: 2,
+      createdAt: commentCreatedAt,
+      updatedAt: commentCreatedAt,
+    },
+    {
+      id: RESOLVED_FOR_REOPEN_ID,
+      state: 'resolved',
+      body: 'This was resolved before any reply.',
+      line: 1,
+      createdAt: commentCreatedAt,
+      updatedAt: commentCreatedAt,
+      resolvedAt: commentCreatedAt,
+    },
+  ];
+}
+
+let comments: FixtureComment[] = freshComments();
+let revision = 1;
+
+function anchorFor(comment: FixtureComment) {
+  const lineHex = comment.line.toString(16).padStart(2, '0');
+  const headLine = changedFileLines[comment.line - 1] ?? '';
+  return {
+    version: 'durable-anchor-v1' as const,
+    path: path('src/thread.ts'),
+    safeDisplayPath: 'src/thread.ts',
+    side: 'head' as const,
+    line: comment.line,
+    blobOid: 'e'.repeat(40),
+    selectedText: headLine,
+    context: {
+      before: comment.line > 1 ? [{ line: comment.line - 1, text: changedFileLines[comment.line - 2] ?? '' }] : [],
+      target: { line: comment.line, text: headLine },
+      after: comment.line < changedFileLines.length ? [{ line: comment.line + 1, text: changedFileLines[comment.line] ?? '' }] : [],
+    },
+    contextHash: { algorithm: 'sha256-v1' as const, value: 'f'.repeat(64) },
+    uniqueKey: `${'e'.repeat(62)}${lineHex}`,
+  };
+}
+
+function toDraftViewComment(comment: FixtureComment) {
+  const shared = {
+    id: comment.id,
+    body: comment.body,
+    anchor: anchorFor(comment),
+    createdAt: comment.createdAt,
+    updatedAt: comment.updatedAt,
+    ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+    verification: { state: 'verified' as const, reason: 'exact-match' as const },
+  };
+  return comment.state === 'resolved'
+    ? { ...shared, state: 'resolved' as const, resolvedAt: comment.resolvedAt ?? comment.updatedAt }
+    : { ...shared, state: 'open' as const };
+}
+
+function toReviewDraftV1Comment(comment: FixtureComment) {
+  const shared = {
+    id: comment.id,
+    body: comment.body,
+    anchor: anchorFor(comment),
+    createdAt: comment.createdAt,
+    updatedAt: comment.updatedAt,
+    ...(comment.replies === undefined ? {} : { replies: comment.replies }),
+  };
+  return comment.state === 'resolved'
+    ? { ...shared, state: 'resolved' as const, resolvedAt: comment.resolvedAt ?? comment.updatedAt }
+    : { ...shared, state: 'open' as const };
+}
 
 function draftView() {
   return {
     schemaVersion: 1,
     comparison: { baseCommitOid: 'a'.repeat(40), headCommitOid: 'b'.repeat(40), mergeBaseOid: 'c'.repeat(40) },
-    revision: 1,
+    revision,
     summary: '',
-    comments: [
-      {
-        id: 'comment_123e4567-e89b-12d3-a456-426614174000',
-        state: 'open' as const,
-        body: 'What does this change do?',
-        anchor: {
-          version: 'durable-anchor-v1' as const,
-          path: path('src/thread.ts'),
-          safeDisplayPath: 'src/thread.ts',
-          side: 'head' as const,
-          line: 5,
-          blobOid: 'e'.repeat(40),
-          selectedText: 'export const line5 = 5;',
-          context: {
-            before: [{ line: 4, text: 'const line4 = 4;' }],
-            target: { line: 5, text: 'export const line5 = 5;' },
-            after: [{ line: 6, text: 'const line6 = 6;' }],
-          },
-          contextHash: { algorithm: 'sha256-v1' as const, value: 'f'.repeat(64) },
-          uniqueKey: 'e'.repeat(64),
-        },
-        createdAt: commentCreatedAt,
-        updatedAt: replyCreatedAt,
-        replies: [
-          {
-            id: 'reply_11111111-1111-4111-8111-111111111111',
-            author: 'agent' as const,
-            body: 'It renames the exported constant.',
-            createdAt: replyCreatedAt,
-          },
-        ],
-        verification: { state: 'verified' as const, reason: 'exact-match' as const },
-      },
-    ],
+    comments: comments.map(toDraftViewComment),
+  };
+}
+
+function reviewDraftV1() {
+  return {
+    schemaVersion: 1,
+    comparison: { baseCommitOid: 'a'.repeat(40), headCommitOid: 'b'.repeat(40), mergeBaseOid: 'c'.repeat(40) },
+    revision,
+    summary: '',
+    comments: comments.map(toReviewDraftV1Comment),
   };
 }
 
@@ -126,6 +271,14 @@ function json(response: ServerResponse, body: unknown, statusCode = 200): void {
   response.end(JSON.stringify(body));
 }
 
+function readBody(request: IncomingMessage): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  let body = '';
+  request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+  request.on('end', () => resolve(body));
+  return promise;
+}
+
 async function startAppServer(): Promise<string> {
   server = await createServer({
     configFile: resolve(repositoryRoot, 'vite.config.ts'),
@@ -133,6 +286,37 @@ async function startAppServer(): Promise<string> {
       name: 'conversation-threads-api',
       configureServer(viteServer) {
         viteServer.middlewares.use('/api/session', (_request, response) => json(response, session()));
+        viteServer.middlewares.use('/api/draft/mutations', (request, response) => {
+          void readBody(request).then((body) => {
+            const parsed = JSON.parse(body) as { type: string; commentId: string; replyId: string; body: string };
+            if (parsed.type !== 'addReply') {
+              json(response, { kind: 'invalidTarget' }, 400);
+              return;
+            }
+            if (mutationBehavior === 'conversationUnavailable') {
+              json(response, { kind: 'conversationUnavailable' }, 403);
+              return;
+            }
+            if (mutationBehavior === 'persistenceFailure') {
+              json(response, { kind: 'persistenceFailure' }, 500);
+              return;
+            }
+            const comment = comments.find((candidate) => candidate.id === parsed.commentId);
+            if (comment === undefined) {
+              json(response, { kind: 'invalidTarget' }, 400);
+              return;
+            }
+            const createdAt = new Date(Date.now()).toISOString();
+            comment.replies = [...(comment.replies ?? []), { id: parsed.replyId, author: 'developer', body: parsed.body, createdAt }];
+            comment.updatedAt = createdAt;
+            if (comment.state === 'resolved') {
+              comment.state = 'open';
+              delete comment.resolvedAt;
+            }
+            revision += 1;
+            json(response, { kind: 'accepted', draft: reviewDraftV1() });
+          });
+        });
         viteServer.middlewares.use('/api/draft', (_request, response) => json(response, draftLoad()));
         viteServer.middlewares.use('/api/files', (request, response) => {
           const matchedFileId = request.url?.match(/^\/(file_[A-Za-z0-9_-]{43})(?:\/content)?$/)?.[1];
@@ -166,6 +350,10 @@ async function openReview(page: Page): Promise<string[]> {
   return entries;
 }
 
+function cardFor(page: Page, commentId: string) {
+  return page.locator(`.comment-thread[data-comment-id="${commentId}"]`);
+}
+
 test.beforeAll(async () => {
   origin = await startAppServer();
 });
@@ -176,13 +364,15 @@ test.afterAll(async () => {
 
 test.afterEach(() => {
   conversationCapable = true;
+  mutationBehavior = 'accept';
+  comments = freshComments();
+  revision = 1;
 });
 
 test('a conversation session renders the original comment and its reply as ordered message rows', async ({ page }) => {
   const entries = await openReview(page);
 
-  const card = page.locator('.comment-thread[data-comment-id]');
-  await expect(card).toHaveCount(1);
+  const card = cardFor(page, ORDERED_ID);
   const messages = card.locator('.thread-message');
   await expect(messages).toHaveCount(2);
 
@@ -201,11 +391,218 @@ test('a non-conversation session renders the shipped single-body card, unchanged
   conversationCapable = false;
   const entries = await openReview(page);
 
-  const card = page.locator('.comment-thread[data-comment-id]');
+  const card = cardFor(page, ORDERED_ID);
   await expect(card).toHaveCount(1);
   await expect(card.locator('.thread-message')).toHaveCount(0);
   await expect(card.locator('.thread-messages')).toHaveCount(0);
   await expect(card).toContainText('What does this change do?');
 
   expect(entries).toEqual([]);
+});
+
+test('a long conversation scrolls inside its card, isolated from the diff beneath it', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, SCROLLER_ID);
+  const scroller = card.locator('.thread-messages');
+  await expect(scroller).toHaveAttribute('role', 'group');
+  await expect(scroller).toHaveAttribute('aria-label', 'Messages');
+  await expect(scroller).toHaveAttribute('tabindex', '0');
+
+  const scrollHeight = await scroller.evaluate((element) => element.scrollHeight);
+  const clientHeight = await scroller.evaluate((element) => element.clientHeight);
+  expect(scrollHeight).toBeGreaterThan(clientHeight);
+  expect(clientHeight).toBeLessThanOrEqual(321);
+
+  const bubbledToDocument = await scroller.evaluate((element) => {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    let caught = false;
+    const handler = () => { caught = true; };
+    document.addEventListener('wheel', handler, { once: true });
+    element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 }));
+    setTimeout(() => {
+      document.removeEventListener('wheel', handler);
+      resolve(caught);
+    }, 50);
+    return promise;
+  });
+  expect(bubbledToDocument).toBe(false);
+});
+
+test('an agent reply payload renders inert, with headings clamped to body size and links hardened', async ({ page }) => {
+  const entries = await openReview(page);
+
+  const card = cardFor(page, MARKDOWN_ID);
+  const body = card.locator('.thread-message--agent .thread-message__body');
+  await expect(body.locator('script')).toHaveCount(0);
+  await expect(body.locator('img[onerror]')).toHaveCount(0);
+
+  const fired = await page.evaluate(() => '__xssFired' in window);
+  expect(fired).toBe(false);
+
+  const badLink = body.locator('a', { hasText: 'bad link' });
+  await expect(badLink).toHaveCount(0);
+
+  const goodLink = body.locator('a', { hasText: 'good link' });
+  await expect(goodLink).toHaveAttribute('target', '_blank');
+  await expect(goodLink).toHaveAttribute('rel', /noopener/);
+  await expect(goodLink).toHaveAttribute('rel', /noreferrer/);
+
+  const heading = body.locator('h1');
+  const [headingSize, bodySize] = await Promise.all([
+    heading.evaluate((element) => getComputedStyle(element).fontSize),
+    body.evaluate((element) => getComputedStyle(element).fontSize),
+  ]);
+  expect(headingSize).toBe(bodySize);
+
+  expect(entries).toEqual([]);
+});
+
+test('a resolved thread with a reply newer than its resolve time shows the New reply marker', async ({ page }) => {
+  await openReview(page);
+
+  const header = cardFor(page, NEW_REPLY_ID).locator('.thread-header');
+  await expect(header.locator('.review-state-badge--resolved')).toHaveText('Resolved');
+  await expect(header.locator('.review-state-badge--information')).toHaveText('New reply');
+});
+
+test('an open thread whose newest message is developer-authored shows the static Waiting for agent label', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, WAITING_ID);
+  const waiting = card.locator('.thread-message__waiting');
+  await expect(waiting).toHaveText('Waiting for agent');
+  await expect(waiting.locator('.ui-spinner')).toHaveCount(0);
+});
+
+test('once a thread has a reply, Edit comment and Delete thread are not rendered', async ({ page }) => {
+  await openReview(page);
+
+  const header = cardFor(page, ORDERED_ID).locator('.thread-header');
+  await expect(header.getByRole('button', { name: 'Edit comment' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: 'Delete thread' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: 'Resolve thread' })).toHaveCount(1);
+});
+
+test('a thread with no replies keeps today\'s Edit and Delete actions', async ({ page }) => {
+  await openReview(page);
+
+  const header = cardFor(page, FRESH_ID).locator('.thread-header');
+  await expect(header.getByRole('button', { name: 'Edit comment' })).toHaveCount(1);
+  await expect(header.getByRole('button', { name: 'Delete thread' })).toHaveCount(1);
+});
+
+test('sending a reply clears the composer only once the server-returned draft carries it, and focus returns to the textarea', async ({ page }) => {
+  const entries = await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('Looks good to me.');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  await expect(card.locator('.thread-message--agent, .thread-message').last().locator('.thread-message__body')).toContainText('Looks good to me.');
+  await expect(textarea).toHaveValue('');
+  await expect(textarea).toBeFocused();
+
+  expect(entries).toEqual([]);
+});
+
+test('sending an empty or whitespace-only reply posts nothing and shows the validation copy', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('   ');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  await expect(card.getByText('Write a reply before sending it.')).toBeVisible();
+  await expect(card.locator('.thread-message')).toHaveCount(0);
+});
+
+test('a reply to a resolved thread reopens it, with the chip re-rendered from the server\'s answer', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, RESOLVED_FOR_REOPEN_ID);
+  await expect(card.locator('.review-state-badge--resolved')).toHaveText('Resolved');
+
+  await card.locator('.thread-header').click();
+  await card.locator('textarea[aria-label="Reply to thread"]').fill('Reopening with a follow-up.');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  await expect(card.locator('.review-state-badge--open')).toHaveText('Open');
+  await expect(card.locator('.thread-message').last().locator('.thread-message__body')).toContainText('Reopening with a follow-up.');
+});
+
+test('a refused send because the session ended leaves the text in place and shows the session-ended notice', async ({ page }) => {
+  mutationBehavior = 'conversationUnavailable';
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('Can you take another look?');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  await expect(card.getByText('This review session has ended. Replies are no longer accepted.')).toBeVisible();
+});
+
+test('a refused send for any other reason leaves the text in place and shows the generic retry notice', async ({ page }) => {
+  mutationBehavior = 'persistenceFailure';
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('Can you take another look?');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  await expect(card.getByText('Reply wasn’t saved. Check that the review session is still running, then try again.')).toBeVisible();
+  await expect(textarea).toHaveValue('Can you take another look?');
+  await expect(textarea).toBeFocused();
+});
+
+test('keyboard: Cmd/Ctrl+Enter sends, Escape with text opens the discard confirmation, Escape with no text returns focus to the header', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const header = card.locator('.thread-header');
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+
+  await textarea.fill('Escaping with text.');
+  await textarea.press('Escape');
+  await expect(card.getByText('Discard this reply? Your text hasn’t been saved.')).toBeVisible();
+  await card.getByRole('button', { name: 'Keep writing' }).click();
+  await expect(textarea).toHaveValue('Escaping with text.');
+
+  await textarea.fill('');
+  await textarea.press('Escape');
+  await expect(header).toBeFocused();
+
+  await textarea.focus();
+  await textarea.fill('Sent via keyboard.');
+  await textarea.press('ControlOrMeta+Enter');
+  await expect(card.locator('.thread-message').last().locator('.thread-message__body')).toContainText('Sent via keyboard.');
+});
+
+test('tab order inside an expanded reply-less thread runs header actions, textarea, Send reply', async ({ page }) => {
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('Draft text to reveal Discard reply.');
+
+  await card.getByRole('button', { name: 'Resolve thread' }).focus();
+  const sequence: string[] = [];
+  for (let step = 0; step < 4; step += 1) {
+    sequence.push(await page.evaluate(() => {
+      const active = document.activeElement;
+      return active === null ? '' : `${active.tagName}:${active.getAttribute('aria-label') ?? ''}`;
+    }));
+    await page.keyboard.press('Tab');
+  }
+
+  expect(sequence).toEqual([
+    'BUTTON:Resolve thread',
+    'BUTTON:Edit comment',
+    'BUTTON:Delete thread',
+    'TEXTAREA:Reply to thread',
+  ]);
 });

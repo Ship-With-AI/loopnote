@@ -2,6 +2,7 @@
 import type { WorkspaceCommentStatus } from '../model/workspace-state.js';
 
 export type ThreadChipKind = 'resolved' | 'open' | 'stale';
+export type SendReplyOutcome = 'accepted' | 'sessionEnded' | 'failed';
 
 /**
  * Chip priority when a thread's verification state conflicts with its open/resolved state
@@ -18,16 +19,31 @@ export function threadChip(
   if (comment.status === 'stale') return { kind: 'stale', label: 'Anchor moved' };
   return { kind: 'open', label: 'Open' };
 }
+
+/**
+ * D-06/THREAD-16: once a thread has at least one reply, `Edit comment` and
+ * `Delete thread` are not rendered at all (prevented, not explained) — the
+ * same `v-if` idiom the existing open/resolved Resolve/Reopen pair already
+ * uses, gated on reply count alone so every reply-less fixture (which is
+ * every pre-29 fixture) keeps today's actions unconditionally.
+ */
+export function canEditOrDelete(comment: { replies?: readonly unknown[] }): boolean {
+  return (comment.replies?.length ?? 0) === 0;
+}
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
 import type { WorkspaceComment } from '../model/workspace-state.js';
-import { renderMarkdownPreview } from '../model/markdown-preview.js';
+import { hasUnseenReply, isWaitingForAgent, projectThreadMessages } from '../model/thread-messages.js';
 import InlineNotice from './InlineNotice.vue';
+import ReplyComposer from './ReplyComposer.vue';
 import ReviewStateBadge from './ui/ReviewStateBadge.vue';
+import ThreadMessages from './ThreadMessages.vue';
 import UiIcon from './ui/UiIcon.vue';
+
+const REPLY_CAP = 500;
 
 const props = defineProps<{
   comment: WorkspaceComment;
@@ -38,6 +54,9 @@ const props = defineProps<{
   mutationDisabled?: boolean;
   sideLabel: string;
   conversation?: boolean;
+  conversationUnavailable?: boolean;
+  undoRaceNotice?: boolean;
+  sendReply?: (commentId: string, replyId: string, body: string) => Promise<SendReplyOutcome>;
 }>();
 
 const emit = defineEmits<{
@@ -55,14 +74,68 @@ const chip = computed(() => threadChip(props.comment));
 
 const snippet = computed(() => props.comment.body.split('\n', 1)[0] ?? '');
 
-const hasMessageList = computed(() => props.conversation === true && (props.comment.replies?.length ?? 0) > 0);
+const replyCount = computed(() => props.comment.replies?.length ?? 0);
+const showsMessageList = computed(() => props.conversation === true && replyCount.value > 0);
+const messages = computed(() => projectThreadMessages(props.comment));
+const showsNewReplyMarker = computed(() => props.conversation === true && hasUnseenReply(props.comment));
+const showsWaitingLabel = computed(() => props.conversation === true && isWaitingForAgent(props.comment));
+const replyCapReached = computed(() => replyCount.value >= REPLY_CAP);
 
-function authorLabel(author: 'developer' | 'agent'): string {
-  return author === 'agent' ? 'Agent' : 'You';
+const threadHeaderRef = ref<HTMLElement>();
+const replyText = ref('');
+const replyStatus = ref<'ready' | 'pending' | 'confirm-discard'>('ready');
+const replyValidation = ref<string>();
+const replyError = ref<string>();
+let pendingReplyId: string | undefined;
+
+function updateReplyText(text: string): void {
+  replyText.value = text;
+  replyValidation.value = undefined;
+  replyError.value = undefined;
 }
 
-function absoluteTime(value: string): string {
-  return new Date(value).toLocaleString();
+function requestDiscardReply(): void {
+  if (replyText.value.trim() === '') return;
+  replyStatus.value = 'confirm-discard';
+}
+
+function keepWritingReply(): void {
+  replyStatus.value = 'ready';
+}
+
+function confirmDiscardReply(): void {
+  replyText.value = '';
+  replyStatus.value = 'ready';
+  replyValidation.value = undefined;
+  replyError.value = undefined;
+}
+
+function escapeEmptyReply(): void {
+  threadHeaderRef.value?.focus();
+}
+
+function sendReplyNow(): void {
+  const trimmed = replyText.value.trim();
+  if (trimmed === '') {
+    replyValidation.value = 'Write a reply before sending it.';
+    return;
+  }
+  if (props.sendReply === undefined) return;
+  replyValidation.value = undefined;
+  replyError.value = undefined;
+  replyStatus.value = 'pending';
+  pendingReplyId ??= `reply_${crypto.randomUUID()}`;
+  const replyId = pendingReplyId;
+  const body = replyText.value;
+  void props.sendReply(props.comment.id, replyId, body).then((outcome) => {
+    if (outcome === 'accepted') {
+      replyText.value = '';
+      pendingReplyId = undefined;
+    } else if (outcome === 'failed') {
+      replyError.value = 'Reply wasn’t saved. Check that the review session is still running, then try again.';
+    }
+    replyStatus.value = 'ready';
+  });
 }
 </script>
 
@@ -73,10 +146,11 @@ function absoluteTime(value: string): string {
     :data-comment-id="comment.id"
     :aria-label="`Comment thread, ${path}, ${sideLabel} line ${comment.line}`"
   >
-    <header class="thread-header" tabindex="-1" @click="emit('toggleCollapse')">
+    <header ref="threadHeaderRef" class="thread-header" tabindex="-1" @click="emit('toggleCollapse')">
       <span class="directory-row__disclosure" aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
       <span class="thread-header__location">{{ sideLabel }} · L{{ comment.line }}</span>
       <ReviewStateBadge :kind="chip.kind" :label="chip.label" size="compact" />
+      <ReviewStateBadge v-if="showsNewReplyMarker" kind="information" label="New reply" size="compact" />
       <span class="thread-header__snippet">{{ snippet }}</span>
       <div class="thread-header__actions">
         <button
@@ -102,7 +176,7 @@ function absoluteTime(value: string): string {
           <UiIcon name="reopen" />
         </button>
         <button
-          v-if="comment.state === 'open'"
+          v-if="comment.state === 'open' && canEditOrDelete(comment)"
           type="button"
           class="icon-btn"
           aria-label="Edit comment"
@@ -113,6 +187,7 @@ function absoluteTime(value: string): string {
           <UiIcon name="edit" />
         </button>
         <button
+          v-if="canEditOrDelete(comment)"
           type="button"
           class="icon-btn"
           aria-label="Delete thread"
@@ -159,34 +234,38 @@ function absoluteTime(value: string): string {
           <p class="inline-comment-composer__support">⌘Enter to save · Esc to cancel</p>
         </template>
         <template v-else>
+          <InlineNotice v-if="undoRaceNotice" tone="warning">
+            <p>The agent replied, so this comment wasn’t deleted. Resolve the thread instead.</p>
+          </InlineNotice>
           <InlineNotice v-if="chip.kind === 'stale'" tone="warning">
             <p>Line changed after this comment. Export marks it <strong>stale</strong>; re-anchor or keep as is.</p>
             <p>&quot;{{ comment.recordedAnchor.selectedText }}&quot;</p>
           </InlineNotice>
-          <div v-if="hasMessageList" class="thread-messages">
-            <article
-              class="thread-message"
-              :aria-label="`You commented ${absoluteTime(comment.createdAt)}`"
-            >
-              <p class="thread-message__meta">
-                <span class="thread-message__author">You</span> · <time :datetime="comment.createdAt" :title="absoluteTime(comment.createdAt)">{{ absoluteTime(comment.createdAt) }}</time>
-              </p>
-              <div class="thread-message__body" v-html="renderMarkdownPreview(comment.body)" />
-            </article>
-            <article
-              v-for="reply in comment.replies"
-              :key="reply.id"
-              class="thread-message"
-              :class="{ 'thread-message--agent': reply.author === 'agent' }"
-              :aria-label="`${authorLabel(reply.author)} replied ${absoluteTime(reply.createdAt)}`"
-            >
-              <p class="thread-message__meta">
-                <span class="thread-message__author">{{ authorLabel(reply.author) }}</span> · <time :datetime="reply.createdAt" :title="absoluteTime(reply.createdAt)">{{ absoluteTime(reply.createdAt) }}</time>
-              </p>
-              <div class="thread-message__body" v-html="renderMarkdownPreview(reply.body)" />
-            </article>
-          </div>
+          <ThreadMessages v-if="showsMessageList" :messages="messages" />
           <p v-else>{{ comment.body }}</p>
+          <p v-if="showsWaitingLabel" class="thread-message__waiting">Waiting for agent</p>
+          <template v-if="conversation">
+            <InlineNotice v-if="conversationUnavailable" tone="neutral">
+              <p>This review session has ended. Replies are no longer accepted.</p>
+            </InlineNotice>
+            <p v-else-if="replyCapReached" class="thread-reply-cap">This thread has 500 replies, the maximum. Resolve it to finish the conversation.</p>
+            <ReplyComposer
+              v-else
+              :thread-id="comment.id"
+              :thread-state="comment.state"
+              :text="replyText"
+              :status="replyStatus"
+              :mutations-locked="mutationDisabled"
+              :validation="replyValidation"
+              :error="replyError"
+              @update-text="updateReplyText"
+              @send="sendReplyNow"
+              @request-discard="requestDiscardReply"
+              @keep-writing="keepWritingReply"
+              @confirm-discard="confirmDiscardReply"
+              @escape-empty="escapeEmptyReply"
+            />
+          </template>
         </template>
       </div>
       <footer class="conversation-card__footer">

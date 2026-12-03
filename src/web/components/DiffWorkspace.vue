@@ -4,7 +4,7 @@ import type * as monaco from 'monaco-editor';
 
 import type { FileContentResponse } from '../../contracts/api.js';
 import CommentComposer from './CommentComposer.vue';
-import CommentThread from './CommentThread.vue';
+import CommentThread, { type SendReplyOutcome } from './CommentThread.vue';
 import InlineNotice from './InlineNotice.vue';
 import RenderedMarkdownView from './RenderedMarkdownView.vue';
 import {
@@ -38,6 +38,9 @@ const props = withDefaults(defineProps<{
   collapsedByCommentId?: ReadonlyMap<string, boolean>;
   editingCommentId?: string;
   conversation?: boolean;
+  conversationUnavailable?: boolean;
+  undoRaceNoticeCommentIds?: ReadonlySet<string>;
+  sendReply?: (commentId: string, replyId: string, body: string) => Promise<SendReplyOutcome>;
   commentBuffers?: ReadonlyMap<string, string>;
 }>(), {
   sourceKind: 'range',
@@ -178,6 +181,7 @@ function resizeAnchorZoneToContent(zone: HTMLElement): void {
 }
 
 const renderedThreadNodes = new Map<string, HTMLElement>();
+const threadZoneHeights = new Map<string, number>();
 
 function unmountThread(commentId: string): void {
   const node = renderedThreadNodes.get(commentId);
@@ -185,6 +189,7 @@ function unmountThread(commentId: string): void {
     render(null, node);
   }
   renderedThreadNodes.delete(commentId);
+  threadZoneHeights.delete(commentId);
 }
 
 function clearRenderedThreads(): void {
@@ -193,9 +198,18 @@ function clearRenderedThreads(): void {
   }
 }
 
+// Mirrors the tolerance the anchor-zone path already applies
+// (`resizeAnchorZoneToContent`'s caller, below): an unchanged height
+// schedules no relayout, which is what keeps a steady-cadence poll tick
+// (plan 29-03) from relayouting every visible thread zone forever
+// (29-RESEARCH.md Pitfall 1).
 function resizeThreadZoneToContent(commentId: string, node: HTMLElement): void {
   const contentHeight = node.firstElementChild?.scrollHeight ?? node.scrollHeight;
-  adapter?.growThread(commentId, Math.max(140, contentHeight + 16));
+  const height = Math.max(140, contentHeight + 16);
+  const previousHeight = threadZoneHeights.get(commentId);
+  if (previousHeight !== undefined && Math.abs(previousHeight - height) <= 1) return;
+  threadZoneHeights.set(commentId, height);
+  adapter?.growThread(commentId, height);
 }
 
 function renderThreads(): void {
@@ -234,6 +248,9 @@ function renderThreads(): void {
       editText: props.commentBuffers?.get(comment.id) ?? comment.body,
       mutationDisabled: props.mutationsLocked,
       conversation: props.conversation,
+      conversationUnavailable: props.conversationUnavailable,
+      undoRaceNotice: props.undoRaceNoticeCommentIds?.has(comment.id) ?? false,
+      sendReply: props.sendReply,
       onResolve: () => emit('resolveComment', comment.id),
       onReopen: () => emit('reopenComment', comment.id),
       onEdit: () => emit('beginEditComment', comment.id),
