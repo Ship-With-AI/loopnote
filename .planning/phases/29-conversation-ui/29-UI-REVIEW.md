@@ -22,6 +22,37 @@ Method: launched the conversation session exactly as `tests/e2e/conversation-rep
 
 **Overall: 20/24**
 
+## Fixes
+
+The Pillar 2 blocker is **fixed** — commit `0836c446`, `fix(29): give both composer notices the
+inline-notice content column`, applied to `ReplyComposer.vue` **and** to the identical
+pre-existing defect in `CommentComposer.vue`, as priority fix 1 asks.
+
+- Each notice now carries `class="inline-notice inline-notice--error"` and `role="alert"` on the
+  notice element itself, a `<UiIcon name="error" class="inline-notice__icon">` in grid column 1,
+  and its text inside `<div class="inline-notice__content">` in the `minmax(0, 1fr)` column — the
+  markup every other `.inline-notice` consumer already uses. The bare `<p>` became a `<div>`
+  wrapper holding a `<p>` inside the content box, since a `<div>` cannot be nested in a `<p>`.
+- Priority fix 2 (`role="alert"` timing) is satisfied by construction: the attribute stays on the
+  outer element, created and removed by the same `v-if` as before, so the announcement trigger is
+  unchanged. `aria-describedby` still points at the surrounding
+  `.inline-comment-composer__feedback` wrapper, and
+  `tests/integration/anchored-workspace.spec.ts`'s `[role="alert"]` assertions keep passing
+  untouched.
+- No new CSS: the dead `.inline-comment-composer__feedback > p` half of a `margin: 0` rule was
+  removed, because `.inline-notice__content > :first-child/:last-child` already zeroes the inner
+  paragraph's margins for every consumer.
+- Guarded by geometry, not a screenshot, at the spec's 1050 px minimum width, in
+  `tests/integration/conversation-threads.spec.ts`: the `.inline-notice__content` box must be
+  wider than 120 px and shorter than 80 px, asserted for both composers. Against the unmodified
+  components both tests fail (no content box exists); with the fix both pass.
+
+The Pillar 5 and Pillar 6 deductions were both downstream of this one defect. The four
+`29-REVIEW.md` findings fixed alongside it (CR-01, WR-01, WR-02, WR-03) are recorded in
+`29-REVIEW-FIX.md`; WR-03 changes what a zero-reply conversation thread renders — it now shows
+the message list with its author/time label and rendered Markdown, which is what this audit's
+baseline `29-UI-SPEC.md` § Thread Message List already specified.
+
 ---
 
 ## Top 3 Priority Fixes

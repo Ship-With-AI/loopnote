@@ -38,7 +38,7 @@ findings:
   info: 1
   total: 5
   necessity: 0
-status: issues_found
+status: fixed
 ---
 
 # Phase 29: Code Review Report
@@ -46,7 +46,26 @@ status: issues_found
 **Reviewed:** 2026-12-03
 **Depth:** standard
 **Files Reviewed:** 28
-**Status:** issues_found
+**Status:** fixed (see `29-REVIEW-FIX.md`)
+
+## Fixes
+
+All four actionable findings are fixed; `IN-01` is accepted unchanged, as the finding itself recommends.
+
+| Finding | Disposition | Commit | Source |
+|---|---|---|---|
+| CR-01 | fixed | `61faa9cf` — `fix(29): never merge a draft revision older than the accepted one` | `src/web/model/review-draft-state.ts` |
+| WR-01 | fixed | `ff60a0b2` — `fix(29): scope the relative-time ticker and prune observed comment threads` | `src/web/App.vue`, `src/web/components/workbench/CommentsTab.vue` |
+| WR-02 | fixed | `ff60a0b2` — same commit | `src/web/App.vue` |
+| WR-03 | fixed | `0d196fbe` — `fix(29): render every conversation thread through the message list` | `src/web/components/CommentThread.vue` |
+| IN-01 | accepted | — | — |
+
+The `29-UI-REVIEW.md` Pillar 2 blocker (a `.inline-notice` without its `.inline-notice__content`
+wrapper, in `ReplyComposer.vue` and the pre-existing `CommentComposer.vue`) is fixed in
+`0836c446` — `fix(29): give both composer notices the inline-notice content column`.
+
+Each fix was proved red first against the unmodified source, then green. Full detail, tests and
+verification runs: `29-REVIEW-FIX.md`.
 
 ## Summary
 
