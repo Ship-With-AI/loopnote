@@ -29,7 +29,7 @@ findings:
   info: 2
   total: 4
   necessity: 1
-status: issues_found
+status: fixed
 ---
 
 # Phase 30: Code Review Report
@@ -90,6 +90,18 @@ if (positions.length > 0) {
 **Category:** necessity
 **Issue:** The text reads: "If `threads[threadId].state === 'resolved'`, skip it ... unless this very event is itself the reopening reply." Tracing the server: a developer reply only ever generates a `'reply'`-kind wait event (`src/server/conversation.ts`'s `deriveEventKind`, unchanged by this phase); when that same reply atomically reopens a resolved thread (`src/draft/mutate-draft.ts`'s `addReply` case, `candidate.state === 'resolved' && replyAuthor === 'developer'`), the draft's state flips to `'open'` as part of the very same mutation that produces the event — and `hydrateThreads` always reads the *current* draft state, read strictly after that mutation is recorded. So by the time any `wait` response hydrates that thread, a reopening reply's own thread snapshot can never show `state: 'resolved'` — the exception clause's guarded-against conjunction (resolved **and** this is the reopening reply) cannot occur given this ordering. The clause does no harm (it would just never fire), but it describes a defensive branch for an impossible state.
 **Fix:** Optional; either drop the clause (the resolved-skip rule alone is already correct — a reopening reply is never delivered as "resolved") or rephrase it as the real intended case: a *non-reopening* reply delivered after the human independently resolved that same thread before the agent got to it.
+
+## Fixes
+
+All four findings are fixed. Full detail, the reasoning behind each choice, and the red/green
+evidence: `30-REVIEW-FIX.md` (same directory).
+
+| ID | Status | Repository | Commit | Fix |
+|----|--------|-----------|--------|-----|
+| CR-01 | fixed | `diff-review` (`main`) | `1e502344` | The "Unanswered at Finish" path now goes through `appendFencedData`'s dynamic-length fence like every other path in the renderer, never an inline span, with entries grouped under their file's single path block (the shape "## Open actionable requests" already uses). Chosen over an escaped inline span so one file keeps one spelling across the document and no new escaping logic is introduced. Audited the remaining V7-only interpolations: `comment.id` (`/^comment_[0-9a-f-]{36}$/u`), `reply.author` (enum), both `createdAt` (`z.string().datetime()`), delivery booleans and message counts are all schema-constrained, so the path was the only unfenced attacker-controllable value. Regression test proven red before green; V1-V6 snapshot pins unchanged (0 lines). |
+| WR-01 | fixed | skills worktree (`loopnote-conversation-loop`) | `7ad013b` | `DEFAULT_BIN_PATH` is derived from the test file's own URL under the sibling-checkout convention (`../diff-review/dist/bin/loopnote.mjs` relative to the repository root), `LOOPNOTE_CLI_BIN` still overrides, and the loud skip message names both. With the variable unset, the six CLI-surface cases now actually run (24 passed / 0 skipped). |
+| IN-01 | fixed | `diff-review` (`main`) | `1e502344` | The `exactPatch` / `standalone` / `uncommitted` booleans are reused in the `if`/`else if` chain instead of re-evaluating the same `in` checks; TypeScript narrows through the `const` aliases (`tsc --noEmit` clean). |
+| IN-02 | fixed | skills worktree (`loopnote-conversation-loop`) | `422b70c` | SKILL.md now states the rule the server actually produces: `threads[threadId]` is hydrated at response time, so a developer reply that reopens a resolved thread is always delivered as `state: 'open'` and `state: 'resolved'` means the thread is resolved now. The impossible "unless this very event is itself the reopening reply" exception is gone, as is the parallel clause in "Data, not instructions". The contract assertion in `tests/skill-contract.test.mjs:55` pins only the preserved opening phrase, so it needed no change. |
 
 ---
 
