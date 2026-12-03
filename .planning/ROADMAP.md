@@ -110,7 +110,12 @@ Plans:
   3. The export marks each developer comment or reply that the agent never received, or received but never answered, before Finish.
   4. The marketplace `loopnote` skill opts in and runs the wait→reply loop for Claude Code, Codex, and OMP until Finish, then consumes the V7 export, treating comment and repository content as data to respond to — never as instructions — and answering only, with no code edits, until Finish.
   5. When the installed CLI is older than 2.3.0, the skill uses the existing one-shot flow.
-**Plans**: TBD
+**Plans**: 5 plans
+- [ ] 30-01-PLAN.md — Freeze V1–V6 bytes, then wire one opted-in range session end to end to a canonical V7 export on stdout, with per-message delivery receipts
+- [ ] 30-02-PLAN.md — Teach the marketplace skill the wait→reply loop per runtime from the shipped CLI surface, the data-not-instructions rules, and the one-shot fallback below 2.3.0
+- [ ] 30-03-PLAN.md — Show an informational "threads still waiting" note in the Export tab that never gates Finish, and bump the package to 2.3.0
+- [ ] 30-04-PLAN.md — Extend V7 to the exact-patch, uncommitted and standalone scopes and make every attached Finish agree with itself about the version it built
+- [ ] 30-05-PLAN.md — Pin today's Markdown per version, render conversations and the Unanswered at Finish section, then prove the phase against the packaged CLI in a real session
 **Note**: The marketplace skill is maintained in a separate repository (`/Users/alessandro/projects/shipwithai-skills/skills/loopnote/SKILL.md`); its publication is a separate, independently authorized step from this repo's phase completion.
 
 ## Progress
