@@ -910,12 +910,11 @@ export type ReviewExportV7Uncommitted = z.infer<typeof ReviewExportV7Uncommitted
 export type ReviewExportV7Standalone = z.infer<typeof ReviewExportV7StandaloneSchema>;
 export type ReviewExportV7 = z.infer<typeof ReviewExportV7Schema>;
 export type ConversationMetadata = z.infer<typeof ConversationMetadataSchema>;
-// Deliberately `ReviewExportV7Range`, not the four-member `ReviewExportV7` union: render-
-// review-markdown.ts narrows `schemaVersion === 7` to range-only fields (comparison/drift/
-// range) and is untouched by this plan (30-05 widens that consumer). The full four-scope
-// parse/round-trip is validated by `ReviewExportV7Schema` in review-export.ts, which casts its
-// result back down to this public type at the one boundary that needs it.
-export type ReviewExport = ReviewExportV1 | ReviewExportV2 | ReviewExportV3 | ReviewExportV4 | ReviewExportV5 | ReviewExportV6 | ReviewExportV7Range;
+// D-02/30-05: `ReviewExport` carries the full four-scope `ReviewExportV7` union — render-
+// review-markdown.ts derives its version-discriminant branches structurally (which scope
+// member a document carries), not from `schemaVersion`, so it type-checks every V7 scope
+// without narrowing to `ReviewExportV7Range` alone.
+export type ReviewExport = ReviewExportV1 | ReviewExportV2 | ReviewExportV3 | ReviewExportV4 | ReviewExportV5 | ReviewExportV6 | ReviewExportV7;
 export type ExactPatchExportScope = z.infer<typeof ExactPatchExportScopeSchema>;
 export type StandaloneExportScope = z.infer<typeof StandaloneExportScopeSchema>;
 export type UncommittedExportScope = z.infer<typeof UncommittedExportScopeSchema>;

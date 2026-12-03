@@ -44,14 +44,36 @@ function appendComment(
   appendFencedData(lines, 'Review feedback:', comment.body);
 }
 
+// D-04: walks a V7 comment's `replies` in order, labelling each message by author and its
+// absolute ISO timestamp, the comment itself counted as message 1. A comment from a V1-V6
+// document (no `replies` field at all) or a V7 comment with no replies renders nothing extra —
+// the existing comment material is untouched either way. Every body goes through
+// `appendFencedData`, the same dynamic-fence defence already applied to comment bodies and
+// selector labels; reply bodies are the same class of untrusted input (30-RESEARCH.md
+// Pitfall 4). No clock, locale or relative-time value is read: every timestamp comes straight
+// from the document, so this stays a total function of its canonical bytes (Pitfall 5).
+function appendConversation(lines: string[], comment: ReviewExport['files'][number]['comments'][number]): void {
+  if (!('replies' in comment) || comment.replies.length === 0) return;
+  lines.push('', `Conversation (${comment.replies.length + 1} messages):`, '');
+  lines.push(`Message 1 — developer at ${comment.createdAt}${comment.agent.received ? '' : ' (never received by the agent)'}`);
+  appendFencedData(lines, 'Body:', comment.body);
+  let index = 1;
+  for (const reply of comment.replies) {
+    index += 1;
+    const suffix = reply.agent !== undefined && !reply.agent.received ? ' (never received by the agent)' : '';
+    lines.push(`Message ${index} — ${reply.author} at ${reply.createdAt}${suffix}`);
+    appendFencedData(lines, 'Body:', reply.body);
+  }
+}
+
 export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
   const document = parseCanonicalReviewExport(canonicalBytes);
-  const exactPatch = document.schemaVersion === 3;
-  const standalone = document.schemaVersion === 4 || document.schemaVersion === 6;
-  const uncommitted = document.schemaVersion === 5;
+  const exactPatch = 'patch' in document;
+  const standalone = 'standalone' in document;
+  const uncommitted = 'uncommitted' in document;
   const lines: string[] = [`# ${RENAME_MAP.displayName} Export`, ''];
 
-  if (exactPatch) {
+  if ('patch' in document) {
     lines.push(
       '## Exact patch',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -83,7 +105,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
         }
       }
     }
-  } else if (document.schemaVersion === 4 || document.schemaVersion === 6) {
+  } else if ('standalone' in document) {
     lines.push(
       '## Standalone files',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -113,7 +135,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
         appendFencedData(lines, `File digest (sha256 ${digest.sha256}):`, digest.path.utf8 ?? digest.path.bytesBase64url);
       }
     }
-    if (document.schemaVersion === 6) {
+    if ('workingTreeChangedAfterFinalSnapshot' in document) {
       lines.push(
         '',
         '## Working tree drift',
@@ -123,7 +145,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
         appendFencedData(lines, 'Changed path:', driftPath.utf8 ?? driftPath.bytesBase64url);
       }
     }
-  } else if (document.schemaVersion === 5) {
+  } else if ('uncommitted' in document) {
     lines.push(
       '## Uncommitted scope',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -154,7 +176,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
       `Merge base: \`${document.comparison.mergeBaseOid}\``,
       `Comparison key: \`${document.comparison.comparisonKey}\``,
     );
-    if (document.schemaVersion === 2) {
+    if ('range' in document) {
       lines.push(
         '## Review scope',
         `Base commit: \`${document.range.baseOid}\``,
@@ -204,6 +226,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
     for (const comment of verified) {
       lines.push('');
       appendComment(lines, comment, exactPatch);
+      appendConversation(lines, comment);
     }
   }
   if (actionable === 0) lines.push('No open actionable requests.');
@@ -222,9 +245,39 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
       lines.push('', `### ${comment.id}`, `Anchor state: \`${comment.verification.state}\` (${comment.verification.reason})`);
       appendAnchor(lines, comment, exactPatch);
       appendFencedData(lines, 'Review feedback:', comment.body);
+      appendConversation(lines, comment);
     }
   }
 
+  // D-04: kept strictly behind schemaVersion 7 — V1-V6 output must stay byte-identical. Lists
+  // every comment, open or resolved, holding at least one developer message (the comment
+  // itself, counted as message 1, or a developer reply) the agent never received or never
+  // answered; derived from the document at render time, never a stored count.
+  if (document.schemaVersion === 7) {
+    lines.push('', '## Unanswered at Finish');
+    const unanswered: string[] = [];
+    for (const file of document.files) {
+      for (const comment of file.comments) {
+        const positions: number[] = [];
+        if (!comment.agent.received || !comment.agent.answered) positions.push(1);
+        comment.replies.forEach((reply, replyIndex) => {
+          if (reply.agent !== undefined && (!reply.agent.received || !reply.agent.answered)) {
+            positions.push(replyIndex + 2);
+          }
+        });
+        if (positions.length > 0) {
+          unanswered.push(
+            `- \`${comment.id}\` at \`${file.path.utf8 ?? file.path.bytesBase64url}\`: message${positions.length > 1 ? 's' : ''} ${positions.join(', ')}`,
+          );
+        }
+      }
+    }
+    if (unanswered.length === 0) {
+      lines.push('No threads are unanswered at Finish.');
+    } else {
+      lines.push(...unanswered);
+    }
+  }
   lines.push(
     '',
     `Resolved comments: ${document.counts.resolved}. Full history remains in canonical JSON.`,

@@ -522,12 +522,9 @@ function zodParseReviewExport(document: unknown): ReviewExport {
   if (document.schemaVersion === 4) return ReviewExportV4Schema.parse(document);
   if (document.schemaVersion === 5) return ReviewExportV5Schema.parse(document);
   if (document.schemaVersion === 6) return ReviewExportV6Schema.parse(document);
-  // D-02: the public `ReviewExport` type stays `ReviewExportV7Range`-shaped for `schemaVersion
-  // === 7` (see contracts/draft.ts) so render-review-markdown.ts's existing narrowing keeps
-  // type-checking; this cast only affects that declared shape, never runtime validation —
-  // `ReviewExportV7Schema.parse` above already rejects a document that is not one of the four
-  // valid V7 scopes before this line runs.
-  if (document.schemaVersion === 7) return ReviewExportV7Schema.parse(document) as unknown as ReviewExport;
+  // 30-05: `ReviewExport` now carries the full four-scope `ReviewExportV7` union, so this
+  // parse result needs no cast to the public type.
+  if (document.schemaVersion === 7) return ReviewExportV7Schema.parse(document);
   throw new TypeError('Export schema version unsupported.');
 }
 
