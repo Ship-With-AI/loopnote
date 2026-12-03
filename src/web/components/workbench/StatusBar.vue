@@ -15,12 +15,28 @@ export function emphasisLabel(attachedLifecycle: 'waiting' | 'finishing' | 'comp
     default: return 'Export';
   }
 }
+
+// AGENT-10/D-09: converts the five-variant `LivenessDisplay` union into
+// what the status-bar item actually renders — `undefined` when nothing
+// should appear (the 'none' pre-payload state), and a title only for the
+// two states that carry an exact-time fact (never for never-connected or
+// unavailable, which must not present a stale value as fact).
+export function livenessItemProps(
+  display: LivenessDisplay,
+): { readonly label: string; readonly title?: string } | undefined {
+  if (display.kind === 'none') return undefined;
+  if (display.kind === 'listening' || display.kind === 'not-listening') {
+    return { label: display.label, title: display.title };
+  }
+  return { label: display.label };
+}
 </script>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 
 import type { SessionResponse } from '../../../contracts/api';
+import type { LivenessDisplay } from '../../model/conversation-liveness.js';
 import { RENAME_MAP } from '../../../domain/product-identity';
 import { READING_WIDTH_PRESETS, type ReadingWidthPreset } from '../../model/reading-width.js';
 import UiIcon from '../ui/UiIcon.vue';
@@ -36,6 +52,7 @@ const props = defineProps<{
   readonly supportInert?: boolean;
   readonly supportOpen?: boolean;
   readonly readingWidth?: ReadingWidthPreset;
+  readonly livenessDisplay?: LivenessDisplay;
 }>();
 
 const emit = defineEmits<{
@@ -53,6 +70,9 @@ const readingWidthLabel = computed(() =>
 const staleSegment = computed(() => staleCommentSegment(props.staleCommentCount));
 const emphasizedLabel = computed(() => emphasisLabel(props.attachedLifecycle));
 const emphasizedBusy = computed(() => props.attachedLifecycle === 'finishing');
+const livenessItem = computed(() =>
+  props.livenessDisplay === undefined ? undefined : livenessItemProps(props.livenessDisplay),
+);
 
 function focusSupport(): void {
   support.value?.focus();
@@ -66,6 +86,11 @@ defineExpose({ focusSupport });
     <div class="statusbar__left">
       <UiIcon name="lock" />
       <span>{{ identifier }}</span>
+      <span
+        v-if="livenessItem !== undefined"
+        class="statusbar__agent"
+        :title="livenessItem.title"
+      >{{ livenessItem.label }}</span>
     </div>
     <div class="statusbar__right" role="toolbar" aria-label="Status bar actions">
       <button
@@ -163,5 +188,13 @@ defineExpose({ focusSupport });
 
 .statusbar__stale {
   color: var(--status-warning-foreground);
+}
+
+.statusbar__agent {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
 }
 </style>

@@ -62,7 +62,7 @@ import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.j
 import { cycleReadingWidth, type ReadingWidthPreset } from './model/reading-width.js';
 import type { HeadingEntry } from './model/rendered-markdown-blocks.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
-import type { ConversationRevisionProbeResponse, DraftMutationRequest, DraftMutationResult } from '../contracts/api';
+import type { ConversationLiveness, ConversationRevisionProbeResponse, DraftMutationRequest, DraftMutationResult } from '../contracts/api';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
 import UndoToast from './components/UndoToast.vue';
 import PathText from './components/ui/PathText.vue';
@@ -73,6 +73,12 @@ import { flattenThreadOrder, nextThread, previousThread } from './model/thread-o
 import { resolvePathToFileId } from './model/refresh-resolution.js';
 import { useConversationPolling } from './composables/useConversationPolling.js';
 import { applyUnreadTick, clearUnreadThread } from './model/unread-threads.js';
+import {
+  deriveLivenessDisplay,
+  detectLivenessTransition,
+  type LivenessDisplay,
+} from './model/conversation-liveness.js';
+import { useRelativeTimeTicker } from './composables/useRelativeTimeTicker.js';
 import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
@@ -235,6 +241,36 @@ const conversationPolling = useConversationPolling({
     ? Promise.reject(new Error('conversation poll: session client unavailable'))
     : sessionClient.getConversationRevision(),
   onTick: (probe, forceRefresh) => conversationPollTick(probe, forceRefresh),
+});
+
+const conversationLivenessPayload = shallowRef<ConversationLiveness>();
+const conversationLivenessFailures = ref(0);
+const conversationLivenessTicker = useRelativeTimeTicker();
+const livenessDisplay = computed(() =>
+  deriveLivenessDisplay(
+    conversationLivenessPayload.value,
+    conversationLivenessFailures.value,
+    conversationLivenessTicker.now.value,
+  ),
+);
+const previousLivenessDisplay = shallowRef<LivenessDisplay>();
+
+// AGENT-10/D-09: one announcement per actual listening-state flip, through
+// the existing single live-region owner — never per tick (29-RESEARCH.md
+// Pitfall 10). The never-connected message is capped at most once per
+// session because `lastCheckedAt` never reverts to absent once a payload
+// has set it.
+watch(livenessDisplay, (next) => {
+  const transition = detectLivenessTransition(previousLivenessDisplay.value, next);
+  previousLivenessDisplay.value = next;
+  if (transition === undefined) return;
+  announce(
+    transition.kind === 'listening'
+      ? 'Agent listening.'
+      : transition.kind === 'not-listening'
+        ? `Agent not listening. Last checked ${transition.relative}.`
+        : 'Agent hasn’t connected yet.',
+  );
 });
 
 const patchSnapshotUnavailable = computed(() => patchStatus.value?.kind === 'snapshotUnavailable');
@@ -791,6 +827,21 @@ function initializeReviewDraft(
   }
 }
 
+// AGENT-10/D-09: fetched every poll tick, independent of the revision
+// short-circuit below — `lastCheckedAt`/`inFlight` can change with no new
+// draft event. A parse failure behaves identically to a fetch failure
+// (the client throws on either), feeding the consecutive-failure count
+// rather than throwing into the poll loop; a success resets it.
+async function refreshConversationLiveness(): Promise<void> {
+  if (sessionClient === undefined) return;
+  try {
+    conversationLivenessPayload.value = await sessionClient.getConversationLiveness();
+    conversationLivenessFailures.value = 0;
+  } catch {
+    conversationLivenessFailures.value += 1;
+  }
+}
+
 // THREAD-12/D-07: the two-stage poll tick. Stage 1 is the cheap revision
 // probe (handled by useConversationPolling before this runs); stage 2 — a
 // full draft read, through the shipped client method, never a raw fetch —
@@ -809,6 +860,8 @@ async function conversationPollTick(
   forceRefresh: boolean,
 ): Promise<void> {
   if (sessionClient === undefined || reviewState === undefined || workspace === undefined) return;
+
+  await refreshConversationLiveness();
 
   const revisionChanged = probe.kind !== 'current' || probe.revision !== draftRevision.value;
   if (!forceRefresh && !revisionChanged) return;
@@ -1818,6 +1871,7 @@ onBeforeUnmount(() => {
   stopSupportStatus();
   conversationPolling.stop();
   stopCommentVisibilityTracking();
+  conversationLivenessTicker.release();
 });
 </script>
 
@@ -2086,6 +2140,7 @@ onBeforeUnmount(() => {
           :support-inert="supportDialogOpen"
           :support-open="supportDialogOpen"
           :reading-width="isRenderedMarkdownActive ? readingWidth : undefined"
+          :liveness-display="livenessDisplay"
           @open-panel="openPanel"
           @support="openSupportDialog"
           @cycle-reading-width="readingWidth = cycleReadingWidth(readingWidth)"
