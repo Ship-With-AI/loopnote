@@ -258,30 +258,41 @@ const ExportExactPathSchema = ExactPathSchema.superRefine((path, context) => {
   }
 });
 
+const ExportCommentShape = {
+  id: CommentIdSchema,
+  state: z.enum(['open', 'resolved']),
+  body: CommentBodySchema,
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  resolvedAt: z.string().datetime().nullable(),
+  verification: AnchorVerificationSchema,
+  anchor: DurableAnchorV1Schema,
+} as const;
+
+function refineExportComment(
+  comment: Readonly<{
+    state: 'open' | 'resolved';
+    resolvedAt: string | null;
+    anchor: Readonly<{ path: { readonly bytesBase64url: string; readonly display: string; readonly utf8?: string } }>;
+  }>,
+  context: z.RefinementCtx,
+): void {
+  const hasResolvedAt = comment.resolvedAt !== null;
+  if ((comment.state === 'resolved') !== hasResolvedAt) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Resolved comments require resolvedAt; open comments must not have it.',
+      path: ['resolvedAt'],
+    });
+  }
+  if (!hasRepositoryRelativePath(comment.anchor.path)) {
+    context.addIssue({ code: 'custom', message: 'Anchor paths must be repository-relative.', path: ['anchor', 'path'] });
+  }
+}
+
 const ExportCommentSchema = z
-  .strictObject({
-    id: CommentIdSchema,
-    state: z.enum(['open', 'resolved']),
-    body: CommentBodySchema,
-    createdAt: z.string().datetime(),
-    updatedAt: z.string().datetime(),
-    resolvedAt: z.string().datetime().nullable(),
-    verification: AnchorVerificationSchema,
-    anchor: DurableAnchorV1Schema,
-  })
-  .superRefine((comment, context) => {
-    const hasResolvedAt = comment.resolvedAt !== null;
-    if ((comment.state === 'resolved') !== hasResolvedAt) {
-      context.addIssue({
-        code: 'custom',
-        message: 'Resolved comments require resolvedAt; open comments must not have it.',
-        path: ['resolvedAt'],
-      });
-    }
-    if (!hasRepositoryRelativePath(comment.anchor.path)) {
-      context.addIssue({ code: 'custom', message: 'Anchor paths must be repository-relative.', path: ['anchor', 'path'] });
-    }
-  })
+  .strictObject(ExportCommentShape)
+  .superRefine(refineExportComment)
   .readonly();
 
 const ExportFileSchema = z
@@ -682,6 +693,115 @@ export const ReviewExportV6Schema = z
   })
   .readonly();
 
+const ExportAgentDeliverySchema = z
+  .strictObject({
+    received: z.boolean(),
+    answered: z.boolean(),
+  })
+  .readonly();
+
+const ExportConversationReplySchema = z
+  .strictObject({
+    id: ReplyIdSchema,
+    author: ReplyAuthorSchema,
+    body: CommentBodySchema,
+    createdAt: z.string().datetime(),
+    agent: ExportAgentDeliverySchema.optional(),
+  })
+  .superRefine((reply, context) => {
+    const hasAgentState = reply.agent !== undefined;
+    if ((reply.author === 'developer') !== hasAgentState) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Developer replies carry agent delivery state; agent replies must not.',
+        path: ['agent'],
+      });
+    }
+  })
+  .readonly();
+
+const ExportConversationCommentSchema = z
+  .strictObject({
+    ...ExportCommentShape,
+    replies: z.array(ExportConversationReplySchema).max(500).readonly(),
+    agent: ExportAgentDeliverySchema,
+  })
+  .superRefine((comment, context) => {
+    refineExportComment(comment, context);
+    let previousCreatedAt: string | undefined;
+    for (const [index, reply] of comment.replies.entries()) {
+      if (previousCreatedAt !== undefined && reply.createdAt < previousCreatedAt) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Replies must be in chronological order.',
+          path: ['replies', index, 'createdAt'],
+        });
+      }
+      previousCreatedAt = reply.createdAt;
+    }
+  })
+  .readonly();
+
+const ExportConversationFileSchema = z
+  .strictObject({
+    path: ExportExactPathSchema,
+    comments: z.array(ExportConversationCommentSchema).readonly(),
+  })
+  .readonly();
+
+export const ConversationMetadataSchema = z
+  .strictObject({
+    sessionId: z.string().min(1),
+    lastCheckedAt: z.string().datetime().nullable(),
+  })
+  .readonly();
+
+// D-02: V7 is parameterized by the same four scope shapes as V1-V6. This plan (30-01) ships
+// only the range arm; 30-04 adds the patch/uncommitted/standalone siblings the same way.
+// Validation strips `conversation` and each comment's `replies`/`agent`, then delegates to
+// ReviewExportV2Schema — a document whose stripped form is not a valid V2 export is rejected,
+// so no V7-only field can weaken an invariant V2 already asserts (T-30-01).
+export const ReviewExportV7RangeSchema = z
+  .strictObject({
+    schemaVersion: z.literal(7),
+    kind: z.literal(`${RENAME_MAP.kindPrefix}/export`),
+    exportedAt: z.string().datetime(),
+    acceptedDraftRevision: RevisionSchema,
+    conversation: ConversationMetadataSchema,
+    comparison: z
+      .strictObject({
+        selectedBase: ExportEndpointSchema,
+        selectedHead: ExportEndpointSchema,
+        mergeBaseOid: GitObjectIdSchema,
+        comparisonKey: z.string().regex(/^[0-9a-f]{64}$/u),
+      })
+      .readonly(),
+    drift: z
+      .strictObject({
+        observedAt: z.string().datetime(),
+        acknowledged: z.boolean(),
+        base: ExportDriftEndpointSchema,
+        head: ExportDriftEndpointSchema,
+      })
+      .readonly(),
+    summary: z.strictObject({ markdown: SummaryMarkdownSchema.nullable() }).readonly(),
+    files: z.array(ExportConversationFileSchema).readonly(),
+    counts: ExportCountsSchema,
+    range: RangeReviewScopeSchema,
+  })
+  .superRefine((document, context) => {
+    const { conversation: _conversation, files, ...rest } = document;
+    const strippedFiles = files.map((file) => ({
+      path: file.path,
+      comments: file.comments.map(({ replies: _replies, agent: _agent, ...comment }) => comment),
+    }));
+    const feedback = ReviewExportV2Schema.safeParse({ ...rest, files: strippedFiles, schemaVersion: 2 });
+    if (!feedback.success) {
+      context.addIssue({ code: 'custom', message: 'Version 7 range export must retain a valid version 2 export shape once conversation data is stripped.' });
+    }
+  })
+  .readonly();
+
 export const DraftMutationSchema = z
   .discriminatedUnion('type', [
     z.strictObject({ type: z.literal('addComment'), commentId: CommentIdSchema, body: CommentBodySchema, anchor: DurableAnchorV1Schema }),
@@ -702,7 +822,9 @@ export type ReviewExportV3 = z.infer<typeof ReviewExportV3Schema>;
 export type ReviewExportV4 = z.infer<typeof ReviewExportV4Schema>;
 export type ReviewExportV5 = z.infer<typeof ReviewExportV5Schema>;
 export type ReviewExportV6 = z.infer<typeof ReviewExportV6Schema>;
-export type ReviewExport = ReviewExportV1 | ReviewExportV2 | ReviewExportV3 | ReviewExportV4 | ReviewExportV5 | ReviewExportV6;
+export type ReviewExportV7Range = z.infer<typeof ReviewExportV7RangeSchema>;
+export type ConversationMetadata = z.infer<typeof ConversationMetadataSchema>;
+export type ReviewExport = ReviewExportV1 | ReviewExportV2 | ReviewExportV3 | ReviewExportV4 | ReviewExportV5 | ReviewExportV6 | ReviewExportV7Range;
 export type ExactPatchExportScope = z.infer<typeof ExactPatchExportScopeSchema>;
 export type StandaloneExportScope = z.infer<typeof StandaloneExportScopeSchema>;
 export type UncommittedExportScope = z.infer<typeof UncommittedExportScopeSchema>;

@@ -71,6 +71,7 @@ import {
   buildReviewExportV4,
   buildReviewExportV5,
   buildReviewExportV6,
+  buildReviewExportV7Range,
   canonicalizeReviewExport,
 } from '../export/review-export.js';
 import { parseCanonicalReviewExport } from '../export/review-export.js';
@@ -566,7 +567,7 @@ export function createCapabilityRegistry(
             try {
               const range = comparison.range;
               const exportedAt = new Date().toISOString();
-              const bytes = canonicalizeReviewExport(buildReviewExportV2({
+              const snapshot = {
                 acceptedDraft,
                 commentVerification: verification,
                 comparison: {
@@ -581,8 +582,20 @@ export function createCapabilityRegistry(
                   base: { launchOid: comparison.base.oid, currentOid: comparison.base.oid, status: 'unchanged' as const },
                   head: { launchOid: comparison.head.oid, currentOid: comparison.head.oid, status: 'unchanged' as const },
                 },
-              }, range, exportedAt));
-              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision };
+              };
+              // D-01/Pitfall 3: the delivery projection is read here, beside anchor
+              // verification — inside prepare, never before settle — so received/answered
+              // flags match the exact accepted revision this Finish freezes.
+              const document = options.conversationCapable === true && conversation !== undefined
+                ? buildReviewExportV7Range(
+                    snapshot,
+                    range,
+                    { sessionId: options.agentSession!().sessionId, ...conversation.deliveryProjection() },
+                    exportedAt,
+                  )
+                : buildReviewExportV2(snapshot, range, exportedAt);
+              const bytes = canonicalizeReviewExport(document);
+              return { kind: 'ready' as const, bytes, revision: acceptedDraft.revision, schemaVersion: document.schemaVersion };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }
@@ -595,7 +608,7 @@ export function createCapabilityRegistry(
             if (affectedCommentIds.length !== 0) return { kind: 'staleAnchors' as const, affectedCommentIds, affectedCount: affectedCommentIds.length };
             try {
               const document = parseCanonicalReviewExport(prepared.bytes);
-              if (document.schemaVersion !== 2 || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
+              if (document.schemaVersion !== prepared.schemaVersion || document.acceptedDraftRevision !== draft.revision) return { kind: 'canonicalizationFailure' as const };
             } catch {
               return { kind: 'canonicalizationFailure' as const };
             }

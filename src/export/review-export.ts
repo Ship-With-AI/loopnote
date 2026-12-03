@@ -11,9 +11,11 @@ import {
   ReviewExportV4Schema,
   ReviewExportV5Schema,
   ReviewExportV6Schema,
+  ReviewExportV7RangeSchema,
   orderReviewExportComments,
   orderUtf16CodeUnits,
   type AnchorVerificationDto,
+  type DraftReply,
   type ExactPatchExportScope,
   type ReviewDraftV1,
   type ReviewExport,
@@ -23,6 +25,7 @@ import {
   type ReviewExportV4,
   type ReviewExportV5,
   type ReviewExportV6,
+  type ReviewExportV7Range,
   type StandaloneExportScope,
   type UncommittedExportScope,
   type WorkingTreeDriftFlag,
@@ -35,6 +38,7 @@ export type {
   ReviewExportV4,
   ReviewExportV5,
   ReviewExportV6,
+  ReviewExportV7Range,
 } from '../contracts/draft.js';
 import type { RangeReviewScope } from '../contracts/comparison.js';
 import { orderExactPaths } from '../domain/path-bytes.js';
@@ -367,6 +371,65 @@ export function buildReviewExportV6(
   });
 }
 
+// D-03: carries only the session id, the nullable last-checked stamp and a set of message ids
+// (each is a comment id or a reply id) the agent has acknowledged — never the opaque cursor
+// those ids were compared against (T-30-02). Supplied by the server's conversation coordinator
+// via `deliveryProjection()`; this module stays pure over it, same as every other builder.
+export interface ConversationDeliveryInput {
+  readonly sessionId: string;
+  readonly lastCheckedAt: string | null;
+  readonly receivedMessageIds: ReadonlySet<string>;
+}
+
+// D-03: a developer-authored message (the comment itself at index -1, or a reply at `index`)
+// is answered once any later entry in that same thread's reply list is agent-authored.
+function answeredAfter(replies: readonly DraftReply[], index: number): boolean {
+  for (let i = index + 1; i < replies.length; i += 1) {
+    if (replies[i]!.author === 'agent') return true;
+  }
+  return false;
+}
+
+// D-02: delegates the shared field assembly to buildReviewExportV2, then layers the
+// conversation metadata and, per comment, the ordered replies and each developer-authored
+// message's delivery state (D-03). The accepted draft's own replies[] (never the V2 builder's
+// stripped comments) is the source of reply bodies/authors/timestamps.
+export function buildReviewExportV7Range(
+  snapshot: AcceptedReviewSnapshotV1,
+  range: RangeReviewScope,
+  delivery: ConversationDeliveryInput,
+  exportedAt: string,
+): ReviewExportV7Range {
+  const versionTwo = buildReviewExportV2(snapshot, range, exportedAt);
+  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
+  const repliesByCommentId = new Map(draft.comments.map((comment) => [comment.id, comment.replies ?? []]));
+  const files = versionTwo.files.map((file) => ({
+    path: file.path,
+    comments: file.comments.map((comment) => {
+      const replies = repliesByCommentId.get(comment.id) ?? [];
+      return {
+        ...comment,
+        replies: replies.map((reply, index) => ({
+          id: reply.id,
+          author: reply.author,
+          body: reply.body,
+          createdAt: reply.createdAt,
+          ...(reply.author === 'developer'
+            ? { agent: { received: delivery.receivedMessageIds.has(reply.id), answered: answeredAfter(replies, index) } }
+            : {}),
+        })),
+        agent: { received: delivery.receivedMessageIds.has(comment.id), answered: answeredAfter(replies, -1) },
+      };
+    }),
+  }));
+  return ReviewExportV7RangeSchema.parse({
+    ...versionTwo,
+    schemaVersion: 7,
+    conversation: { sessionId: delivery.sessionId, lastCheckedAt: delivery.lastCheckedAt },
+    files,
+  });
+}
+
 export function canonicalizeReviewExport(document: unknown): Uint8Array {
   return new TextEncoder().encode(serializeCanonicalJson(document));
 }
@@ -392,6 +455,7 @@ function zodParseReviewExport(document: unknown): ReviewExport {
   if (document.schemaVersion === 4) return ReviewExportV4Schema.parse(document);
   if (document.schemaVersion === 5) return ReviewExportV5Schema.parse(document);
   if (document.schemaVersion === 6) return ReviewExportV6Schema.parse(document);
+  if (document.schemaVersion === 7) return ReviewExportV7RangeSchema.parse(document);
   throw new TypeError('Export schema version unsupported.');
 }
 

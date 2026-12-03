@@ -646,6 +646,7 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
           appliedAgainstRevision: expectedRevision,
           draft: result.draft,
           commentId: acceptedCommentIdFor(requestMutation.data, result.draft),
+          replyId: requestMutation.data.type === 'addReply' ? requestMutation.data.replyId : undefined,
         });
       }
       return mutationResponse(reply, result, requestMutation.data.type === 'addComment' ? 201 : 200);

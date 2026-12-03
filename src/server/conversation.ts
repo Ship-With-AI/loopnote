@@ -17,6 +17,10 @@ type LogEntry = Readonly<{
   readonly revision: number;
   readonly kind: ConversationEventKind;
   readonly threadId: string;
+  // D-03/T-30-02: the comment id for a 'comment' event, the reply id for a 'reply' event.
+  // 'resolved'/'reopened' events carry the thread id here too, but they are never messages
+  // and `deliveryProjection()` never reads this field for them.
+  readonly messageId: string;
 }>;
 
 type WaitOutcome = 'events' | 'idle' | 'ended' | 'aborted';
@@ -37,6 +41,7 @@ export type RecordAcceptedInput = Readonly<{
   readonly appliedAgainstRevision: number;
   readonly draft: ReviewDraftV1;
   readonly commentId: string | undefined;
+  readonly replyId?: string;
 }>;
 
 export type WaitInput = Readonly<{
@@ -52,6 +57,13 @@ export type ReplyInput = Readonly<{
   readonly body: string;
 }>;
 
+// D-03/T-30-02: only message ids and the last-checked stamp ever cross this boundary — never
+// the acknowledged cursor they were compared against inside the coordinator.
+export type ConversationDeliveryProjection = Readonly<{
+  readonly lastCheckedAt: string | null;
+  readonly receivedMessageIds: ReadonlySet<string>;
+}>;
+
 export type ConversationCoordinator = Readonly<{
   recordAccepted: (input: RecordAcceptedInput) => void;
   recordReset: (draft: ReviewDraftV1) => void;
@@ -59,6 +71,7 @@ export type ConversationCoordinator = Readonly<{
   reply: (input: ReplyInput) => Promise<AgentReplyResult>;
   endAllWaiters: () => Promise<void>;
   liveness: () => Promise<ConversationLiveness>;
+  deliveryProjection: () => ConversationDeliveryProjection;
 }>;
 
 export type CreateConversationCoordinatorOptions = Readonly<{
@@ -218,7 +231,8 @@ export function createConversationCoordinator(
     revision = input.draft.revision;
     const advanced = input.draft.revision > input.appliedAgainstRevision;
     if (kind !== undefined && input.commentId !== undefined && advanced) {
-      log.push({ revision, kind, threadId: input.commentId });
+      const messageId = kind === 'reply' && input.replyId !== undefined ? input.replyId : input.commentId;
+      log.push({ revision, kind, threadId: input.commentId, messageId });
     }
     for (const waiter of waiters) {
       if (waiter.cursor < revision) waiter.resolve('events');
@@ -266,6 +280,7 @@ export function createConversationCoordinator(
           appliedAgainstRevision: expectedRevision,
           draft: result.draft,
           commentId: input.commentId,
+          replyId: input.replyId,
         });
       }
 
@@ -409,5 +424,18 @@ export function createConversationCoordinator(
     });
   }
 
-  return Object.freeze({ recordAccepted, recordReset, wait, reply, endAllWaiters, liveness });
+  // D-03/T-30-02: a message's accepting revision — the revision the comment or reply event
+  // itself was logged at — is compared against the acknowledged cursor inside this closure;
+  // only the resulting message id set and the last-checked stamp leave it.
+  function deliveryProjection(): ConversationDeliveryProjection {
+    const receivedMessageIds = new Set<string>();
+    for (const entry of log) {
+      if ((entry.kind === 'comment' || entry.kind === 'reply') && entry.revision <= ackedCursor) {
+        receivedMessageIds.add(entry.messageId);
+      }
+    }
+    return { lastCheckedAt: lastCheckedAt ?? null, receivedMessageIds };
+  }
+
+  return Object.freeze({ recordAccepted, recordReset, wait, reply, endAllWaiters, liveness, deliveryProjection });
 }
