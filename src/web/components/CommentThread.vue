@@ -73,9 +73,14 @@ const emit = defineEmits<{
 const chip = computed(() => threadChip(props.comment));
 
 const snippet = computed(() => props.comment.body.split('\n', 1)[0] ?? '');
-
 const replyCount = computed(() => props.comment.replies?.length ?? 0);
-const showsMessageList = computed(() => props.conversation === true && replyCount.value > 0);
+// WR-03: every conversation-session thread renders through the message list,
+// reply count included — 29-UI-SPEC.md § Thread Message List scopes the
+// "body exactly as today" carve-out to *non-conversation* threads, and its
+// author/time label, accessible name and hardened Markdown rendering are
+// unconditional. Gating this on `replyCount > 0` made every brand-new thread
+// show its own Markdown as literal text until the first reply flipped it.
+const showsMessageList = computed(() => props.conversation === true);
 const messages = computed(() => projectThreadMessages(props.comment));
 const showsNewReplyMarker = computed(() => props.conversation === true && hasUnseenReply(props.comment));
 const showsWaitingLabel = computed(() => props.conversation === true && isWaitingForAgent(props.comment));

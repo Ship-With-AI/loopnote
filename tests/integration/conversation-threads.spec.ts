@@ -9,6 +9,11 @@ import { RENAME_MAP } from '../../src/domain/product-identity.js';
 
 const repositoryRoot = resolve(import.meta.dirname, '../..');
 const fileId = `file_${'a'.repeat(43)}`;
+// WR-02 needs a second file to switch to and back from: leaving it comment-free
+// means every thread node unmounts while it is selected.
+const otherFileId = `file_${'b'.repeat(43)}`;
+const filePath = 'src/thread.ts';
+const otherFilePath = 'src/zz-other.ts';
 const token = 'c'.repeat(43);
 let server: ViteDevServer | undefined;
 let origin = '';
@@ -27,22 +32,24 @@ const changedFileLines = [...fileLines];
 changedFileLines[4] = 'export const line5 = 5;';
 const changedFileText = changedFileLines.join('\n');
 
-function content() {
+function content(requestedFileId: string) {
+  const display = requestedFileId === fileId ? filePath : otherFilePath;
   return {
-    fileId,
-    base: { exists: true, path: path('src/thread.ts'), language: 'typescript', blobOid: 'd'.repeat(40), text: fileText },
-    head: { exists: true, path: path('src/thread.ts'), language: 'typescript', blobOid: 'e'.repeat(40), text: changedFileText },
+    fileId: requestedFileId,
+    base: { exists: true, path: path(display), language: 'typescript', blobOid: 'd'.repeat(40), text: fileText },
+    head: { exists: true, path: path(display), language: 'typescript', blobOid: 'e'.repeat(40), text: changedFileText },
   };
 }
 
-function metadata() {
+function metadata(requestedFileId: string) {
+  const display = requestedFileId === fileId ? filePath : otherFilePath;
   return {
-    fileId,
+    fileId: requestedFileId,
     status: { kind: 'modified' as const },
     oldMode: '100644',
     newMode: '100644',
-    oldPath: path('src/thread.ts'),
-    newPath: path('src/thread.ts'),
+    oldPath: path(display),
+    newPath: path(display),
     additions: 1,
     deletions: 0,
     availability: { kind: 'text' as const },
@@ -60,8 +67,18 @@ function session(): SessionResponse {
         fileId,
         status: { kind: 'modified' as const },
         oldMode: '100644',
-        oldPath: path('src/thread.ts'),
-        newPath: path('src/thread.ts'),
+        oldPath: path(filePath),
+        newPath: path(filePath),
+        additions: 1,
+        deletions: 0,
+        availability: { kind: 'text' as const },
+      },
+      {
+        fileId: otherFileId,
+        status: { kind: 'modified' as const },
+        oldMode: '100644',
+        oldPath: path(otherFilePath),
+        newPath: path(otherFilePath),
         additions: 1,
         deletions: 0,
         availability: { kind: 'text' as const },
@@ -167,7 +184,7 @@ function freshComments(): FixtureComment[] {
     {
       id: FRESH_ID,
       state: 'open',
-      body: 'A brand new thread with no replies yet.',
+      body: 'A brand new thread with **no replies** yet.',
       line: 2,
       createdAt: commentCreatedAt,
       updatedAt: commentCreatedAt,
@@ -320,16 +337,16 @@ async function startAppServer(): Promise<string> {
         viteServer.middlewares.use('/api/draft', (_request, response) => json(response, draftLoad()));
         viteServer.middlewares.use('/api/files', (request, response) => {
           const matchedFileId = request.url?.match(/^\/(file_[A-Za-z0-9_-]{43})(?:\/content)?$/)?.[1];
-          if (matchedFileId !== fileId) {
+          if (matchedFileId !== fileId && matchedFileId !== otherFileId) {
             response.statusCode = 404;
             response.end();
             return;
           }
           if (request.url?.endsWith('/content') === true) {
-            json(response, content());
+            json(response, content(matchedFileId));
             return;
           }
-          json(response, metadata());
+          json(response, metadata(matchedFileId));
         });
       },
     }],
@@ -352,6 +369,58 @@ async function openReview(page: Page): Promise<string[]> {
 
 function cardFor(page: Page, commentId: string) {
   return page.locator(`.comment-thread[data-comment-id="${commentId}"]`);
+}
+// Same shape as tests/integration/anchored-workspace.spec.ts's helper: the move is
+// re-issued because a single mousemove can land while thread-zone layout is still
+// settling, leaving the gutter "+" permanently unset.
+async function hoverMonacoLine(page: Page, side: 'base' | 'head', text: string): Promise<void> {
+  const editor = side === 'base' ? 'original' : 'modified';
+  const line = page.locator(`.monaco-diff-editor .${editor} .view-line`).filter({ hasText: text });
+  let bounds: { height: number; width: number; x: number; y: number } | undefined;
+  await expect.poll(async () => {
+    bounds = await line.evaluateAll((elements) => elements
+      .map((element) => {
+        const { height, width, x, y } = element.getBoundingClientRect();
+        return { height, width, x, y };
+      })
+      .find(({ height, width }) => height > 0 && width > 0));
+    return bounds !== undefined;
+  }).toBe(true);
+  await expect.poll(async () => {
+    await page.mouse.move(bounds!.x + 20, bounds!.y + 9);
+    return await page.locator('.diff-workspace__gutter-action').count();
+  }).toBeGreaterThan(0);
+}
+
+// WR-02: an IntersectionObserver keeps every target it was handed reachable until
+// that target is unobserved, which no DOM query can see — so the observed set is
+// recorded by wrapping the two prototype methods before the app loads.
+type ObservedThreadNodeWindow = Window & { __observedThreadNodes?: Set<Element> };
+
+async function trackObservedThreadNodes(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const observed = new Set<Element>();
+    // Test-only instrumentation handle: the page's own `window`, widened to carry it.
+    const instrumented: ObservedThreadNodeWindow = window;
+    instrumented.__observedThreadNodes = observed;
+    const nativeObserve = IntersectionObserver.prototype.observe;
+    const nativeUnobserve = IntersectionObserver.prototype.unobserve;
+    IntersectionObserver.prototype.observe = function trackedObserve(this: IntersectionObserver, target: Element): void {
+      if (target.matches('.comment-thread[data-comment-id]')) observed.add(target);
+      nativeObserve.call(this, target);
+    };
+    IntersectionObserver.prototype.unobserve = function trackedUnobserve(this: IntersectionObserver, target: Element): void {
+      observed.delete(target);
+      nativeUnobserve.call(this, target);
+    };
+  });
+}
+
+function observedThreadNodeCount(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const instrumented: ObservedThreadNodeWindow = window;
+    return instrumented.__observedThreadNodes?.size ?? 0;
+  });
 }
 
 test.beforeAll(async () => {
@@ -516,7 +585,8 @@ test('sending an empty or whitespace-only reply posts nothing and shows the vali
   await card.getByRole('button', { name: 'Send reply' }).click();
 
   await expect(card.getByText('Write a reply before sending it.')).toBeVisible();
-  await expect(card.locator('.thread-message')).toHaveCount(0);
+  // The original comment's own message row stays; nothing was appended.
+  await expect(card.locator('.thread-message')).toHaveCount(1);
 });
 
 test('a reply to a resolved thread reopens it, with the chip re-rendered from the server\'s answer', async ({ page }) => {
@@ -605,4 +675,101 @@ test('tab order inside an expanded reply-less thread runs header actions, textar
     'BUTTON:Delete thread',
     'TEXTAREA:Reply to thread',
   ]);
+});
+
+test('a conversation thread with no replies renders through the message list, with its author label, time and rendered Markdown', async ({ page }) => {
+  const entries = await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  await expect(card.locator('.thread-messages')).toHaveCount(1);
+  const messages = card.locator('.thread-message');
+  await expect(messages).toHaveCount(1);
+  await expect(messages.nth(0).locator('.thread-message__author')).toHaveText('You');
+  await expect(messages.nth(0).locator('time')).toHaveAttribute('datetime', commentCreatedAt);
+  await expect(messages.nth(0)).toHaveAttribute('aria-label', /^You commented /u);
+  // The body runs through the same hardened Markdown pipeline every reply uses,
+  // instead of flipping from literal text to rendered the moment a reply lands.
+  await expect(messages.nth(0).locator('.thread-message__body strong')).toHaveText('no replies');
+  // The composer stays below the list as the focal point of a zero-reply thread.
+  await expect(card.locator('textarea[aria-label="Reply to thread"]')).toHaveCount(1);
+
+  expect(entries).toEqual([]);
+});
+
+test('a non-conversation thread with no replies keeps the shipped plain-text body', async ({ page }) => {
+  conversationCapable = false;
+  const entries = await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  await expect(card.locator('.thread-messages')).toHaveCount(0);
+  await expect(card.locator('.thread-message')).toHaveCount(0);
+  await expect(card.locator('.conversation-card__body > *')).toHaveCount(1);
+  await expect(card).toContainText('A brand new thread with **no replies** yet.');
+
+  expect(entries).toEqual([]);
+});
+
+test('switching files back and forth never grows the set of observed comment-thread nodes', async ({ page }) => {
+  await trackObservedThreadNodes(page);
+  await openReview(page);
+  await expect(cardFor(page, FRESH_ID)).toHaveCount(1);
+
+  const baseline = await observedThreadNodeCount(page);
+  expect(baseline).toBeGreaterThan(0);
+
+  for (let round = 0; round < 3; round += 1) {
+    await page.getByRole('button', { name: 'Next file' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: otherFilePath })).toBeVisible();
+    await expect(page.locator('.comment-thread[data-comment-id]')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Previous file' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: filePath })).toBeVisible();
+    await expect(cardFor(page, FRESH_ID)).toHaveCount(1);
+  }
+
+  // Every card the developer left behind was unobserved, so the observer holds no
+  // more detached nodes than it did on the first render.
+  const afterSwitching = await observedThreadNodeCount(page);
+  expect(afterSwitching).toBeGreaterThan(0);
+  expect(afterSwitching).toBeLessThanOrEqual(baseline);
+});
+
+test('the reply composer notice renders in the content column, not the 16px icon column, at the narrow supported width', async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 800 });
+  await openReview(page);
+
+  const card = cardFor(page, FRESH_ID);
+  await card.locator('textarea[aria-label="Reply to thread"]').fill('   ');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+
+  const notice = card.locator('.inline-notice--error[role="alert"]');
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText('Write a reply before sending it.');
+
+  const content = await notice.locator('.inline-notice__content').boundingBox();
+  expect(content).not.toBeNull();
+  // Auto-placed into the 16px icon track, this box measured ~16px wide and ~323px
+  // tall for one sentence; in the `minmax(0, 1fr)` column it is a single line.
+  expect(content!.width).toBeGreaterThan(120);
+  expect(content!.height).toBeLessThan(80);
+});
+
+test('the inline comment composer notice renders in the content column at the narrow supported width', async ({ page }) => {
+  comments = [];
+  await page.setViewportSize({ width: 1050, height: 800 });
+  await openReview(page);
+
+  await hoverMonacoLine(page, 'head', 'const line10 = 10;');
+  await page.getByRole('button', { name: 'Add comment to head line 10' }).click();
+  const composer = page.locator('.monaco-anchor-zone--composer .inline-comment-composer');
+  await composer.locator('button').filter({ hasText: 'Add comment' }).click();
+
+  const notice = composer.locator('.inline-notice--error[role="alert"]');
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toHaveText('Write a comment before adding it.');
+
+  const content = await notice.locator('.inline-notice__content').boundingBox();
+  expect(content).not.toBeNull();
+  expect(content!.width).toBeGreaterThan(120);
+  expect(content!.height).toBeLessThan(80);
 });
