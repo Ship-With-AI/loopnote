@@ -1,12 +1,12 @@
 ---
 phase: 28-wait-reply-protocol-delivery-queue
 audited: 2026-12-03
-status: secured
+status: open_threats
 asvs_level: 1
 blocking_threshold: high
-threats_total: 23
-threats_closed: 23
-threats_open: 0
+threats_total: 25
+threats_closed: 24
+threats_open: 1
 unregistered_flags: 0
 ---
 
@@ -23,13 +23,19 @@ unregistered_flags: 0
 
 ## Verdict
 
-**SECURED.** All 23 declared threat rows (22 numbered plan-authored IDs plus
-one deduplicated `T-28-SC` supply-chain row) close against the code as it
-stands. No open finding at any severity — in particular none at or above the
-`high` blocking threshold. ASVS L1 depth was exceeded in practice: the
-agent/browser token boundary, the author-authenticity boundary, and the
-frozen-bytes excerpt boundary were each traced end to end across every call
-site (not merely grepped for a keyword).
+**OPEN_THREATS.** The original 23 declared threat rows (22 numbered
+plan-authored IDs plus one deduplicated `T-28-SC` supply-chain row) all close
+against the code as it stands — see the original analysis below, unchanged.
+A 2026-12-03 follow-up pass (prompted by a question from the orchestrating
+agent, not by re-reading the plans) traced two resource-growth properties the
+original pass did not register as threats: an unbounded number of concurrent
+`wait` holds per session, and an event log with no trim-below-ack-cursor path.
+The first is added as **`T-28-23`, severity `high`, status OPEN** — no
+admission cap exists anywhere in the code, and it is at or above the `high`
+blocking threshold, so this audit's overall verdict is **OPEN_THREATS**, not
+SECURED. The second is added as **`T-28-24`, severity `low`, disposition
+`accept`, status CLOSED** — see the Addendum below for both traces and the
+rationale.
 
 ### Explicit cross-checks requested for this audit
 
@@ -67,11 +73,96 @@ site (not merely grepped for a keyword).
 | T-28-19 | CLOSED | Information disclosure | high | mitigate | `SessionSummary` (`session-discovery.ts:10-15`, unchanged) structurally excludes `port`/`agentToken`; `describeAmbiguousSessions` (`agent-commands.ts:48-53`) renders only `sessionId`/`mode`/`startedAt`/`pid`. Token-absence asserted on the ambiguous-session listing for both subcommands (`tests/cli/agent-commands.test.ts:334-366,557`). |
 | T-28-20 | CLOSED | Tampering | medium | mitigate | Commander's default subcommand-name precedence is pinned by a spawned-binary test: a repository file literally named `wait`/`reply` is shadowed by the subcommand (bare form), while the path-qualified form (`./wait`) reaches the standalone review path instead (`tests/cli/agent-subcommands.test.ts:44-53,70-86`). |
 | T-28-21 | CLOSED | Denial of service | medium | mitigate | Every exit-2 path in `runWaitCommand`/`runReplyCommand` returns before any `stdout` write (`agent-commands.ts:76-79,84-91,183-185,189-197,223-224`); spawned-binary and in-process tests assert empty stdout on every exit-2 case (`tests/cli/agent-subcommands.test.ts:70-77`, `tests/cli/agent-commands.test.ts:334-366`). |
+| T-28-23 | OPEN | Denial of service | high | mitigate | No admission cap on concurrent `wait` holders: `conversation.ts:137,322-327` unconditionally `waiters.add(waiter)` on every call, and `routes.ts:208-246` registers the route with no per-session or global concurrency limit. A single agent-token holder can open an unbounded number of concurrent long-held connections (each pinning a timer, an abort listener, and a live socket for up to 600s), exhausting the one shared Node process's file descriptors/memory and denying the browser-facing routes too. See Addendum. |
+| T-28-24 | CLOSED | Denial of service | low | accept | The in-memory event log is never trimmed below the ack cursor: `conversation.ts:136,211-213` only ever appends, and the sole reset path (`recordReset`, lines 291-297) fires on draft recovery, not on acknowledgement. Growth from the agent's own exclusive capability (`addReply`) is bounded by the pre-existing `MAX_REPLIES_PER_THREAD=500` cap (`src/draft/mutate-draft.ts:15,133`) times the developer-controlled thread count; entries are ~3 small fields each. See Addendum. |
 
 ## Accepted Risks Log
 
 - **T-28-06** (medium, Spoofing) — accepted on the basis that this phase adds no new session-descriptor read path; the boundary is owned entirely by Phase 27's permission mask, owner check, and pid liveness probe, already audited and closed in `27-SECURITY.md` (T-27-07, T-27-08, T-27-09, T-27-23).
+- **T-28-24** (low, Denial of service) — accepted: the event log's grow-only shape has no trim-below-ack-cursor path, but growth attributable to the agent's sole write capability (`addReply`) is bounded by the existing `MAX_REPLIES_PER_THREAD=500` cap times a developer-controlled thread count, entries are tiny, and the log resets on draft recovery. A session-duration-scale log (thousands of entries) is cheap enough (tens of KB) not to warrant a dedicated trim mechanism for a single-user, session-scoped process.
 
 ## Unregistered Flags
 
-None. No `## Threat Flags` section exists in any of the four Phase 28 SUMMARY.md files, and no new attack surface outside the declared trust boundaries was found during this audit (new routes `/api/agent/wait`, `/api/agent/reply`, `/api/conversation/liveness`, and the `wait`/`reply` CLI subcommands are all covered by T-28-01 through T-28-22 above).
+None from the plans' own SUMMARY.md files. No `## Threat Flags` section exists in any of the four Phase 28 SUMMARY.md files, and no attack surface outside the declared trust boundaries was found during the original pass (new routes `/api/agent/wait`, `/api/agent/reply`, `/api/conversation/liveness`, and the `wait`/`reply` CLI subcommands are all covered by T-28-01 through T-28-22 above). Two resource-growth properties surfaced by a 2026-12-03 follow-up question are tracked as `T-28-23`/`T-28-24` in the Threat Verification table and the Addendum below, not left here as unregistered.
+
+## Addendum (2026-12-03): Two follow-up DoS findings
+
+Raised by the orchestrating agent after the original pass closed SECURED;
+traced directly in code, not assumed from the original threat model.
+
+### T-28-23 — No bound on concurrent `wait` holders per session
+
+`src/server/conversation.ts:137` declares `const waiters = new Set<Waiter>();`
+with no maximum size anywhere in the module. Every call to `wait()`
+(`conversation.ts:299-343`) that does not resolve synchronously constructs a
+`Waiter` (line 322-326: a cursor, a `resolve` callback, and a `settled`
+promise) and unconditionally calls `waiters.add(waiter)` (line 327) — there is
+no check of `waiters.size` before the add, and no rejection path for "too many
+in flight." The HTTP handler (`src/server/routes.ts:208-246`) registers
+`GET /api/agent/wait` with no concurrency-limiting option (Fastify's default
+`onRequest` hook chain has no connection cap; `src/server/app.ts:152-155`'s
+`Fastify({...})` call passes no `server.maxConnections` or similar), so
+nothing in the stack stops one agent-token holder from opening an arbitrary
+number of simultaneous requests to this one route, each held open for up to
+600 seconds (`routes.ts:223-226`'s validated timeout ceiling) and each pinning
+a `setTimeout` timer, an `abort` listener, and a live inbound TCP socket for
+that whole window (`conversation.ts:318-327`).
+
+**Why this matters:** the capability token boundary built in Phase 27 and
+exercised throughout Phase 28 isolates *authorization* between the agent and
+the browser, but authorization is not the same as resource admission — this
+is one Fastify instance serving both the agent routes and the browser-facing
+routes (`/api/draft`, `/api/export`, the static UI) out of the same process.
+An agent process that already holds the (correctly-scoped) agent token —
+whether through a bug in a calling skill, a retry loop with no backoff, or a
+prompt-injected tool call — can exhaust that one process's sockets/memory and
+deny the developer's own browser session, not just its own. The normal `wait`
+CLI subcommand never does this (it opens exactly one request at a time,
+`agent-conversation-client.ts:45-63`), so no *existing* test exercises the
+flood case, which is why the original pass did not surface it: the mitigation
+plans' prose for T-28-07/T-28-10 addresses *leaked* waiters on disconnect, not
+*intentionally volunteered* concurrent waiters, and no plan row asked the
+question "what caps how many a single token can hold open at once."
+
+**Status:** OPEN (mitigate expected: a per-session `MAX_CONCURRENT_WAITERS`
+admission check in `wait()` returning a definite, cheap denial — e.g. reusing
+the `ended`/`idle` response shape or a 429 — once the set is at capacity,
+mirroring the bounded-resource pattern already used for the CAS retry count
+(T-28-13) and the response event/byte caps (T-28-08)). Severity `high`
+because it is a complete, trivially-triggered denial of the single shared
+process with no existing backstop, even though it is scoped to a local,
+loopback-only, single-user tool and requires the agent token the holder
+already has.
+
+### T-28-24 — Event log never trimmed below the ack cursor
+
+`src/server/conversation.ts:136` declares `let log: LogEntry[] = [];`. The
+only mutation site that appends is `recordAccepted` (lines 206-217,
+specifically the `log.push(...)` at line 212); the only site that shrinks or
+replaces it is `recordReset` (lines 291-297, `log = []`), which fires solely
+on a draft-recovery event, never on cursor acknowledgement. `ackedCursor`
+(declared line 146, advanced at line 302) is read in two places — `liveness()`
+(line 376, to compute the `received` flag) and implicitly via the `cursor`
+clamp in `wait()` (line 311) — but never used to filter or truncate `log`
+itself. A fully-acknowledged entry (every waiter long since past its
+`revision`) stays in the array for the rest of the session.
+
+**Bounding factor:** the agent's own exclusive write path, `addReply`, is
+capped per-thread at `MAX_REPLIES_PER_THREAD = 500`
+(`src/draft/mutate-draft.ts:15,133`, pre-existing Phase 26 code, unchanged by
+this phase) — the agent cannot create new threads (`addComment` is
+browser-only per `routes.ts:557-597`'s gate), so its own worst-case
+contribution to `log` is `500 × (number of existing, developer-created
+threads)`. Each entry is three small fields (`revision: number`,
+`kind: ConversationEventKind`, `threadId: string`) — order of 50-100 bytes —
+so even a session with dozens of long-lived threads each fully replied to
+stays in the single-digit-MB range, well inside the process's normal working
+set, and the array is scanned only by `wait()`/`render()`/`liveness()`, all
+already O(n) over the log by design (no higher-order blowup).
+
+**Status:** CLOSED under `accept`. No trim mechanism exists, but the growth
+this phase's own attack surface (the agent capability) can drive is bounded
+by a pre-existing, already-audited cap, the per-entry cost is trivial, and
+the log is scoped to one review session's lifetime, not a long-running
+server. Revisit if a future phase removes the per-thread reply cap or adds an
+agent-driven comment-creation path.
