@@ -22,10 +22,10 @@ current_phase_name: Export V7, Markdown & Skill Integration
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-02)
+See: .planning/PROJECT.md (updated 2026-12-03)
 
 **Core value:** A developer can accurately review repository-grounded changes chosen by a developer or coding agent and return precise, drift-detectable feedback the agent can act on.
-**Current focus:** v2.3 Code Conversations — Phase 26 complete; Phase 27 Agent Capability & Session Discovery ready to plan next.
+**Current focus:** No active milestone. v2.3 Code Conversations closed locally 2026-12-03 (tag `v2.3`, no push, no npm publish). Next: `/gsd:new-milestone`.
 
 ## Current Position
 
@@ -53,6 +53,7 @@ Last activity: 2026-12-03 — Milestone v2.3 completed and archived
 | v1.3 Agent Review Handoff | 4 | 14 | Complete |
 | v1.4 Voluntary Support | 2 | 22 | Complete |
 | v1.5 MIT Distribution | 5 | TBD | In progress |
+| v2.3 Code Conversations | 5 | 19 | Complete |
 
 *Updated after each plan completion.*
 **Per-Plan Metrics:**
@@ -280,6 +281,7 @@ None yet.
 - Phase 17.1 inserted after Phase 17: Full project rename (new name TBD): npm package, CLI command, .cumpa/ state dir with migration, request kind, GitHub repo, marketplace skill; before Phase 18 copy
 - Phase 25.1 inserted after Phase 25: Refresh Session Resync: v2.1 audit blocker — performRefresh() never re-syncs session.value; RefreshSummaryPanel select-file path/fileId mismatch (pre-existing since v2.0 Phase 14, required by IDENT-04/SHELL-05) (URGENT)
 - 2026-12-02: Created v2.3 Code Conversations roadmap — Phases 26–30 (continuing from v2.1's Phase 25.1), coarse-granularity 5-phase structure per `research/SUMMARY.md`: 26 Reply Data Model & Draft Mutation, 27 Agent Capability & Session Discovery, 28 Wait/Reply Protocol & Delivery Queue, 29 Conversation UI, 30 Export V7/Markdown/Skill Integration (last). 22/22 v2.3 requirements mapped, zero orphans; Phases 27 (multi-session disambiguation) and 28 (long-poll abort/timeout semantics) flagged for deeper research during planning. The marketplace skill (Phase 30) lives in the separate `shipwithai-skills` repository with its own publication step.
+- 2026-12-03: Closed v2.3 Code Conversations locally — 5 phases, 19 plans, 22/22 requirements, milestone audit `ca69c51a` passed. ROADMAP.md collapsed to milestone grouping; REQUIREMENTS.md archived and removed (fresh one created on the next milestone). Local annotated tag `v2.3` created; no push, no npm publish, no branch.
 
 ### Quick Tasks Completed
 
@@ -321,11 +323,17 @@ None yet.
 | Verification | `tests/e2e/rendered-markdown-security.spec.ts` and `tests/e2e/anchored-review.spec.ts` share a hypothesized cross-process `pack-runtime.mjs` lock-contention flake (`acquireRuntimePackLock`, `scripts/pack-runtime.mjs:30,143-165`, 300s deadline / 50ms `Atomics.wait` poll; previously flagged in `.planning/milestones/v2.1-phases/22-identity-status-bar/22-REVIEW-FIX.md:64`) — reproduced via `--repeat-each=5` on each spec (15/15 and 25/25 passed) plus a forced-contention run (15 sequential concurrent `pack-runtime.mjs --purpose development-check` invocations racing each spec's own `beforeAll` lock acquisition): both specs still passed (19.0s and 14.2s, well under the 90s `test.setTimeout`), no failure reproduced under either attempt, so `test.setTimeout` is left at `90_000` in both files — raising it would not be evidence-backed | Deferred | Phase 25 |
 | UI | Default 240px bottom-panel height (`src/web/model/panel-state.ts:9` `PANEL_HEIGHT_DEFAULT`) clips the Export tab's primary action (and the attached "Finish review" button) below the fold in 4 of 10 captured states at all 3 tested widths, with no visible scroll affordance beyond the panel's own `overflow-y: auto` (`BottomPanel.vue:227`) — see `.planning/milestones/v2.1-phases/24-bottom-panel-export/24-UI-REVIEW.md` Pillar 5 finding and Priority Fix #1 | Deferred | Phase 25 |
 | Design | The `stale` ("Anchor moved") Comments-tab state is unreachable through any live user action: every server-side `verifyAnchor` implementation (`src/server/capabilities.ts:457-480,773-796,1055-1080,1412-1437`) returns `{ state: 'orphaned' }` the instant `blobOid` differs and only builds a comparable anchor once `blobOid` already matches, so the deterministic rebuild can never disagree with the recorded anchor; pre-existing, not introduced by Phase 24 — see `.planning/milestones/v2.1-phases/24-bottom-panel-export/24-UI-REVIEW.md` Pillar 6 finding and Priority Fix #2 | Deferred | Phase 25 |
+| verification | Phase 07 (archived v1.5) `07-VERIFICATION.md`: status `gaps_found` — reported open by `audit-open` at v2.3 close; not modified (archived milestone file left as-is) | Carried forward | v2.3 close |
+| verification | Phase 08 (archived v1.1) `08-VERIFICATION.md`: status `human_needed` — reported open by `audit-open` at v2.3 close; not modified (archived milestone file left as-is) | Carried forward | v2.3 close |
+| deferred_items | Phase 22 (archived v2.1) `[22-03]`: packaged-binary support-button visibility gap (`agent-ready-export.spec.ts:852`) — reported open by `audit-open` at v2.3 close; not modified (archived milestone file left as-is) | Carried forward | v2.3 close |
+| deferred_items | Phase 13 (archived v2.0): pre-existing `npm run typecheck:tests:web` `oldMode` fixture gap — reported open by `audit-open` at v2.3 close; not modified (archived milestone file left as-is) | Carried forward | v2.3 close |
+| Note | The three rows above dated "v2.0 close" (Phase 14 `14-UAT.md`, Phase 14 `14-VERIFICATION.md`, Phase 17 `17-VERIFICATION.md`) still report open under `audit-open` at v2.3 close — no `audit_acknowledged` frontmatter marker was ever written to those archived files, only this disclosure table. Reaffirmed as carried-forward known deferred at v2.3 close; not modified. | Carried forward | v2.3 close |
+| Verification | Phase 30's fix for the unstaged-attachment Finish bug (CR-01 cycle) likely also affects the already-published npm `2.2.0` build; needs its own patch-release follow-up outside v2.3's source scope | Deferred | v2.3 close |
 
 ## Session Continuity
 
-Last session: 2026-12-02
-Stopped at: Phase 30 complete — all phases complete
+Last session: 2026-12-03
+Stopped at: Milestone v2.3 completed and archived
 Resume file: None
 
 ## Operator Next Steps
