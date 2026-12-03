@@ -1,12 +1,12 @@
 ---
 phase: 28-wait-reply-protocol-delivery-queue
 audited: 2026-12-03
-status: open_threats
+status: secured
 asvs_level: 1
 blocking_threshold: high
 threats_total: 25
-threats_closed: 24
-threats_open: 1
+threats_closed: 25
+threats_open: 0
 unregistered_flags: 0
 ---
 
@@ -23,19 +23,17 @@ unregistered_flags: 0
 
 ## Verdict
 
-**OPEN_THREATS.** The original 23 declared threat rows (22 numbered
-plan-authored IDs plus one deduplicated `T-28-SC` supply-chain row) all close
-against the code as it stands — see the original analysis below, unchanged.
-A 2026-12-03 follow-up pass (prompted by a question from the orchestrating
-agent, not by re-reading the plans) traced two resource-growth properties the
-original pass did not register as threats: an unbounded number of concurrent
-`wait` holds per session, and an event log with no trim-below-ack-cursor path.
-The first is added as **`T-28-23`, severity `high`, status OPEN** — no
-admission cap exists anywhere in the code, and it is at or above the `high`
-blocking threshold, so this audit's overall verdict is **OPEN_THREATS**, not
-SECURED. The second is added as **`T-28-24`, severity `low`, disposition
-`accept`, status CLOSED** — see the Addendum below for both traces and the
-rationale.
+**SECURED.** All 25 threat rows close against the code as it stands: the
+original 23 declared rows (22 numbered plan-authored IDs plus one
+deduplicated `T-28-SC` supply-chain row) closed in the original pass; two
+resource-growth findings raised in a 2026-12-03 follow-up (an unbounded
+number of concurrent `wait` holds per session, and an event log with no
+trim-below-ack-cursor path) are tracked as `T-28-23` and `T-28-24`.
+`T-28-24` (low, accept) was already closed on the bounding rationale in the
+Addendum below. `T-28-23` (high, mitigate) was OPEN as of the follow-up pass
+and is now CLOSED: a fix landed in `603d346` adding
+`MAX_CONCURRENT_WAITERS = 4` with oldest-wins eviction, re-traced below and
+in the Addendum's update. No open finding remains at any severity.
 
 ### Explicit cross-checks requested for this audit
 
@@ -73,7 +71,7 @@ rationale.
 | T-28-19 | CLOSED | Information disclosure | high | mitigate | `SessionSummary` (`session-discovery.ts:10-15`, unchanged) structurally excludes `port`/`agentToken`; `describeAmbiguousSessions` (`agent-commands.ts:48-53`) renders only `sessionId`/`mode`/`startedAt`/`pid`. Token-absence asserted on the ambiguous-session listing for both subcommands (`tests/cli/agent-commands.test.ts:334-366,557`). |
 | T-28-20 | CLOSED | Tampering | medium | mitigate | Commander's default subcommand-name precedence is pinned by a spawned-binary test: a repository file literally named `wait`/`reply` is shadowed by the subcommand (bare form), while the path-qualified form (`./wait`) reaches the standalone review path instead (`tests/cli/agent-subcommands.test.ts:44-53,70-86`). |
 | T-28-21 | CLOSED | Denial of service | medium | mitigate | Every exit-2 path in `runWaitCommand`/`runReplyCommand` returns before any `stdout` write (`agent-commands.ts:76-79,84-91,183-185,189-197,223-224`); spawned-binary and in-process tests assert empty stdout on every exit-2 case (`tests/cli/agent-subcommands.test.ts:70-77`, `tests/cli/agent-commands.test.ts:334-366`). |
-| T-28-23 | OPEN | Denial of service | high | mitigate | No admission cap on concurrent `wait` holders: `conversation.ts:137,322-327` unconditionally `waiters.add(waiter)` on every call, and `routes.ts:208-246` registers the route with no per-session or global concurrency limit. A single agent-token holder can open an unbounded number of concurrent long-held connections (each pinning a timer, an abort listener, and a live socket for up to 600s), exhausting the one shared Node process's file descriptors/memory and denying the browser-facing routes too. See Addendum. |
+| T-28-23 | CLOSED | Denial of service | high | mitigate | `MAX_CONCURRENT_WAITERS = 4` (`conversation.ts:86`); `wait()` checks `waiters.size >= MAX_CONCURRENT_WAITERS` and evicts-then-resolves the oldest held waiter as `idle` *before* adding the new one (`conversation.ts:350-357`), all synchronous — no `await` between check and add, so concurrent same-tick arrivals cannot exceed the cap. Evicted waiter's own `finally` still clears its timer/listener (`conversation.ts:368-372`), idempotently. Proven for 5 literally-concurrent (unawaited) arrivals with `vi.getTimerCount()`/listener-count assertions (`tests/unit/conversation-log.test.ts:307-339`) and at the real HTTP layer with `inFlight` staying at the cap and the oldest request answering 200/`idle` (`tests/api/agent-wait.test.ts:468-490`). Fixed in `603d346`. |
 | T-28-24 | CLOSED | Denial of service | low | accept | The in-memory event log is never trimmed below the ack cursor: `conversation.ts:136,211-213` only ever appends, and the sole reset path (`recordReset`, lines 291-297) fires on draft recovery, not on acknowledgement. Growth from the agent's own exclusive capability (`addReply`) is bounded by the pre-existing `MAX_REPLIES_PER_THREAD=500` cap (`src/draft/mutate-draft.ts:15,133`) times the developer-controlled thread count; entries are ~3 small fields each. See Addendum. |
 
 ## Accepted Risks Log
@@ -166,3 +164,34 @@ by a pre-existing, already-audited cap, the per-entry cost is trivial, and
 the log is scoped to one review session's lifetime, not a long-running
 server. Revisit if a future phase removes the per-thread reply cap or adds an
 agent-driven comment-creation path.
+
+**Update (2026-12-03, commit `603d346`): CLOSED.** `MAX_CONCURRENT_WAITERS = 4`
+added (`conversation.ts:86`, with its own rationale comment at lines 79-85).
+`wait()`'s admission block (`conversation.ts:342-357`) runs the
+`waiters.size >= MAX_CONCURRENT_WAITERS` check, the eviction
+(`waiters.delete(oldest); oldest.resolve('idle');`), and `waiters.add(waiter)`
+as one unbroken synchronous sequence — there is no `await` anywhere in that
+block, so no second `wait()` call's synchronous prefix can interleave between
+the check and the add; by induction from an empty set, `waiters.size` can
+never exceed 4 after any call returns from this block, including when many
+calls arrive with none yet awaited (proven directly:
+`tests/unit/conversation-log.test.ts:307-339` fires `MAX_CONCURRENT_WAITERS + 1` calls
+via `.map()` with no `await` between them, then asserts `inFlight` is exactly
+the cap, the oldest resolves `{status:'idle', cursor:0}`, `vi.getTimerCount()`
+equals the cap, and the evicted controller's abort listener count is `0`
+while the newest's is `1`). The evicted waiter is not simply discarded: it
+resolves through the same code path a real timeout would (`'idle'`), so its
+own `wait()` invocation resumes, re-checks the log fresh (so a genuine
+pending event still gets delivered rather than being forced to `idle`), and
+its `finally` (`conversation.ts:368-372`) runs exactly as on any other exit —
+timer cleared, waiter deleted (idempotent, already removed by the evictor),
+listener removed — which is also what completes its HTTP response and frees
+its socket (`tests/api/agent-wait.test.ts:468-490` confirms the real route
+returns `200`/`idle` for the evicted request while `inFlight` stays at the
+cap for the remaining/incoming ones). Browser routes (`/api/draft`,
+`/api/export`, the static UI) share nothing with the `waiters` Set — they are
+independent Fastify handlers — so bounding this Set at 4 removes the
+resource-pinning vector entirely: a flood of `wait` calls from a hostile
+token holder now only ever holds at most 4 sockets/timers/listeners at once,
+with every call beyond the 4th completing near-instantly via eviction rather
+than accumulating. No starvation path found.
