@@ -62,7 +62,7 @@ import { defaultFileMode, isMarkdownPath } from './model/markdown-view-default.j
 import { cycleReadingWidth, type ReadingWidthPreset } from './model/reading-width.js';
 import type { HeadingEntry } from './model/rendered-markdown-blocks.js';
 import { controlSafeDisplay } from '../domain/path-bytes.js';
-import type { DraftMutationRequest, DraftMutationResult } from '../contracts/api.js';
+import type { ConversationRevisionProbeResponse, DraftMutationRequest, DraftMutationResult } from '../contracts/api';
 import { createPanelState, type PanelTab, type TreeLineCountsMode, type TreeViewMode } from './model/panel-state.js';
 import UndoToast from './components/UndoToast.vue';
 import PathText from './components/ui/PathText.vue';
@@ -71,6 +71,7 @@ import { createFileTreeModel } from './model/file-tree.js';
 import { projectOrphanedCommentGroup } from './model/orphaned-comments.js';
 import { flattenThreadOrder, nextThread, previousThread } from './model/thread-order.js';
 import { resolvePathToFileId } from './model/refresh-resolution.js';
+import { useConversationPolling } from './composables/useConversationPolling.js';
 import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
@@ -227,6 +228,13 @@ const singlePaneHeadOid = computed(() =>
 );
 const supportEnabled = computed(() => session.value?.support?.enabled === true);
 const conversationEnabled = computed(() => session.value?.conversation?.enabled === true);
+const conversationPolling = useConversationPolling({
+  enabled: conversationEnabled,
+  getRevision: () => sessionClient === undefined
+    ? Promise.reject(new Error('conversation poll: session client unavailable'))
+    : sessionClient.getConversationRevision(),
+  onTick: (probe, forceRefresh) => conversationPollTick(probe, forceRefresh),
+});
 
 const patchSnapshotUnavailable = computed(() => patchStatus.value?.kind === 'snapshotUnavailable');
 const patchDrifted = computed(() => patchStatus.value?.kind === 'drifted');
@@ -707,6 +715,41 @@ function initializeReviewDraft(
     workspaceState.value = workspace.getState();
     void loadFile(reviewable[0]!);
   }
+}
+
+// THREAD-12/D-07: the two-stage poll tick. Stage 1 is the cheap revision
+// probe (handled by useConversationPolling before this runs); stage 2 — a
+// full draft read, through the shipped client method, never a raw fetch —
+// only happens when the probe's revision differs from the last applied one
+// (Pitfall 2's per-tick anchor-verification cost is why this short-circuit
+// matters) or once unconditionally on a visibility-transition refresh, so a
+// change missed while hidden is never stranded. `reviewState.observe()` —
+// never `accept()` (Pitfall 3) — refuses while a mutation is pending or a
+// conflict is unresolved, which drops the tick without touching the
+// composer, the collapse map, or any in-progress comment edit; the next
+// tick (<=2s later) retries. A failed read/parse is swallowed here too —
+// the composable's own try/catch already covers it, but `getDraft()` can
+// also resolve to a non-'current' kind, which is just as silent a no-op.
+async function conversationPollTick(
+  probe: ConversationRevisionProbeResponse,
+  forceRefresh: boolean,
+): Promise<void> {
+  if (sessionClient === undefined || reviewState === undefined || workspace === undefined) return;
+
+  const revisionChanged = probe.kind !== 'current' || probe.revision !== draftRevision.value;
+  if (!forceRefresh && !revisionChanged) return;
+
+  const loaded = await sessionClient.getDraft();
+  if (loaded.kind !== 'current') return;
+
+  const merged = reviewState.observe(projectCanonicalDraft(loaded.draft));
+  if (!merged) return;
+
+  refreshReviewSnapshot();
+  draftRevision.value = loaded.draft.revision;
+  const transition = workspace.replaceComments(reconciledWorkspaceComments(loaded.draft));
+  workspaceState.value = transition.state;
+  runCommands(transition.commands);
 }
 
 async function revealDraftFile(): Promise<DraftRevealResult> {
@@ -1657,6 +1700,7 @@ onMounted(async () => {
         draft,
         loadedDraft.kind === 'current' ? reconcileDraftComments(draft.comments, loaded.files) : [],
       );
+      conversationPolling.start();
     void refreshIgnoreStatus().catch(() => undefined);
       announce(isExactPatchSession.value
         ? draft.comments.length > 0
@@ -1688,6 +1732,7 @@ onBeforeUnmount(() => {
   stopPatchStatus();
   stopWorktreeIndicator();
   stopSupportStatus();
+  conversationPolling.stop();
 });
 </script>
 
