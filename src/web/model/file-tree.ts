@@ -642,3 +642,17 @@ export function fileTypeMarkFor(displayPath: string | undefined): Readonly<{ tex
     ? FILE_TYPE_MARKS[extension]
     : FALLBACK_FILE_TYPE_MARK;
 }
+
+/**
+ * THREAD-14/D-08: `FileRow.vue`'s comment badge accessible name. While
+ * `unreadCount` is positive the unread form replaces the open-comment form
+ * entirely — independently of `openCommentCount`, since an unread agent
+ * reply in a *resolved* thread leaves the open count at zero (29-RESEARCH.md
+ * Pitfall 8) and the badge must still announce the unread reply, not "0
+ * open comments".
+ */
+export function commentBadgeAccessibleName(openCommentCount: number, unreadCount: number): string {
+  return unreadCount > 0
+    ? `${unreadCount} unread repl${unreadCount === 1 ? 'y' : 'ies'}`
+    : `${openCommentCount} open comment${openCommentCount === 1 ? '' : 's'}`;
+}
