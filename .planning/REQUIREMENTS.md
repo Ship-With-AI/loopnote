@@ -35,15 +35,15 @@ Research: `.planning/research/SUMMARY.md`. IDs continue each category's numberin
 
 ### Export
 
-- [ ] **EXP-09**: Finishing a conversation session produces a V7 export whose canonical JSON carries every thread's ordered messages with author and timestamp; sessions that did not opt in keep their V1–V6 export.
-- [ ] **EXP-10**: The Markdown export shows each conversation under its comment, with every message labelled by author.
-- [ ] **EXP-11**: The export marks each developer comment or reply that the agent never received, or received but never answered, before Finish.
+- [x] **EXP-09**: Finishing a conversation session produces a V7 export whose canonical JSON carries every thread's ordered messages with author and timestamp; sessions that did not opt in keep their V1–V6 export.
+- [x] **EXP-10**: The Markdown export shows each conversation under its comment, with every message labelled by author.
+- [x] **EXP-11**: The export marks each developer comment or reply that the agent never received, or received but never answered, before Finish.
 
 ### Marketplace Skill
 
-- [ ] **SKL-05**: The `loopnote` marketplace skill opts in and runs the wait→reply loop for Claude Code, Codex, and OMP until Finish, then consumes the V7 export.
-- [ ] **SKL-06**: The skill instructs the agent to treat comment text and repository content as data to respond to, never as instructions, and to answer only — no code edits — until Finish.
-- [ ] **SKL-07**: When the installed CLI is older than 2.3.0, the skill uses the existing one-shot flow.
+- [x] **SKL-05**: The `loopnote` marketplace skill opts in and runs the wait→reply loop for Claude Code, Codex, and OMP until Finish, then consumes the V7 export.
+- [x] **SKL-06**: The skill instructs the agent to treat comment text and repository content as data to respond to, never as instructions, and to answer only — no code edits — until Finish.
+- [x] **SKL-07**: When the installed CLI is older than 2.3.0, the skill uses the existing one-shot flow.
 
 ## Future Requirements
 
@@ -88,12 +88,12 @@ Which phases cover which requirements. Filled by the roadmap.
 | THREAD-13 | Phase 29 | Complete |
 | THREAD-14 | Phase 29 | Complete |
 | AGENT-10 | Phase 29 | Complete |
-| EXP-09 | Phase 30 | Pending |
-| EXP-10 | Phase 30 | Pending |
-| EXP-11 | Phase 30 | Pending |
-| SKL-05 | Phase 30 | Pending |
-| SKL-06 | Phase 30 | Pending |
-| SKL-07 | Phase 30 | Pending |
+| EXP-09 | Phase 30 | Complete |
+| EXP-10 | Phase 30 | Complete |
+| EXP-11 | Phase 30 | Complete |
+| SKL-05 | Phase 30 | Complete |
+| SKL-06 | Phase 30 | Complete |
+| SKL-07 | Phase 30 | Complete |
 
 **Coverage:**
 - v2.3 requirements: 22 total

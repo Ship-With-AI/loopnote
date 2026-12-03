@@ -36,7 +36,7 @@ this repo's Phase 30 only prepares the skill's source change.
 - [x] **Phase 27: Agent Capability & Session Discovery** - A narrowly-scoped agent credential and session descriptor let a second CLI process reach an opted-in session. (completed 2026-12-02)
 - [x] **Phase 28: Wait/Reply Protocol & Delivery Queue** - `loopnote wait`/`loopnote reply` deliver and answer new comments through a bounded, cursor-based long poll. (completed 2026-12-03)
 - [x] **Phase 29: Conversation UI** - The developer sees and replies to the agent live inside the workbench, with authorship, timing, and unread state visible. (completed 2026-12-03)
-- [ ] **Phase 30: Export V7, Markdown & Skill Integration** - Finish produces a full conversation export and the marketplace skill drives the wait→reply loop across runtimes.
+- [x] **Phase 30: Export V7, Markdown & Skill Integration** - Finish produces a full conversation export and the marketplace skill drives the wait→reply loop across runtimes. (completed 2026-12-03)
 
 ## Phase Details
 
@@ -110,12 +110,12 @@ Plans:
   3. The export marks each developer comment or reply that the agent never received, or received but never answered, before Finish.
   4. The marketplace `loopnote` skill opts in and runs the wait→reply loop for Claude Code, Codex, and OMP until Finish, then consumes the V7 export, treating comment and repository content as data to respond to — never as instructions — and answering only, with no code edits, until Finish.
   5. When the installed CLI is older than 2.3.0, the skill uses the existing one-shot flow.
-**Plans**: 5 plans
-- [ ] 30-01-PLAN.md — Freeze V1–V6 bytes, then wire one opted-in range session end to end to a canonical V7 export on stdout, with per-message delivery receipts
-- [ ] 30-02-PLAN.md — Teach the marketplace skill the wait→reply loop per runtime from the shipped CLI surface, the data-not-instructions rules, and the one-shot fallback below 2.3.0
-- [ ] 30-03-PLAN.md — Show an informational "threads still waiting" note in the Export tab that never gates Finish, and bump the package to 2.3.0
-- [ ] 30-04-PLAN.md — Extend V7 to the exact-patch, uncommitted and standalone scopes and make every attached Finish agree with itself about the version it built
-- [ ] 30-05-PLAN.md — Pin today's Markdown per version, render conversations and the Unanswered at Finish section, then prove the phase against the packaged CLI in a real session
+**Plans**: 5/5 plans complete
+- [x] 30-01-PLAN.md — Freeze V1–V6 bytes, then wire one opted-in range session end to end to a canonical V7 export on stdout, with per-message delivery receipts
+- [x] 30-02-PLAN.md — Teach the marketplace skill the wait→reply loop per runtime from the shipped CLI surface, the data-not-instructions rules, and the one-shot fallback below 2.3.0
+- [x] 30-03-PLAN.md — Show an informational "threads still waiting" note in the Export tab that never gates Finish, and bump the package to 2.3.0
+- [x] 30-04-PLAN.md — Extend V7 to the exact-patch, uncommitted and standalone scopes and make every attached Finish agree with itself about the version it built
+- [x] 30-05-PLAN.md — Pin today's Markdown per version, render conversations and the Unanswered at Finish section, then prove the phase against the packaged CLI in a real session
 **Note**: The marketplace skill is maintained in a separate repository (`/Users/alessandro/projects/shipwithai-skills/skills/loopnote/SKILL.md`); its publication is a separate, independently authorized step from this repo's phase completion.
 
 ## Progress
@@ -128,7 +128,7 @@ Plans:
 | 27. Agent Capability & Session Discovery | 4/4 | Complete    | 2026-12-02 |
 | 28. Wait/Reply Protocol & Delivery Queue | 4/4 | Complete    | 2026-12-03 |
 | 29. Conversation UI | 5/5 | Complete    | 2026-12-03 |
-| 30. Export V7, Markdown & Skill Integration | 0/TBD | Not started | - |
+| 30. Export V7, Markdown & Skill Integration | 5/5 | Complete    | 2026-12-03 |
 
 ## Backlog
 
