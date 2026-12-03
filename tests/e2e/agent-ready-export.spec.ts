@@ -23,7 +23,13 @@ import { ReviewExportV1Schema, ReviewExportV3Schema, ReviewExportV5Schema, Revie
 import { createGroundedExactPatch } from '../../src/git/exact-patch.js';
 import { parseCanonicalReviewExport } from '../../src/export/review-export.js';
 import { renderReviewMarkdown } from '../../src/export/render-review-markdown.js';
-import { ExportReviewResultSchema } from '../../src/contracts/api.js';
+import {
+  AgentReplyResultSchema,
+  AgentWaitResponseSchema,
+  ExportReviewResultSchema,
+  type AgentReplyResult,
+  type AgentWaitResponse,
+} from '../../src/contracts/api.js';
 import { createDirtyGitFixture } from '../helpers/git-fixture.js';
 import type { DirtyGitFixture } from '../helpers/git-fixture.js';
 import { assertSourceControlUnchanged, captureSourceControlSnapshot } from '../helpers/source-control-snapshot.js';
@@ -296,7 +302,7 @@ async function openReviewNotes(page: Page, tab: 'comments' | 'summary' | 'export
   await region.getByRole('tab', { name: tabLabel, exact: true }).click();
 }
 
-async function addHeadComment(page: Page, body: string, lineNumber = 10, selectedText = 'export const stableContext10 = 10;'): Promise<void> {
+async function addHeadComment(page: Page, body: string, lineNumber = 10, selectedText = 'export const stableContext10 = 10;'): Promise<string> {
   await page.getByRole('treeitem', { name: /changed\.ts/ }).click({ timeout: 10_000 });
   const surface = page.locator('.monaco-diff-editor .editor.modified .monaco-scrollable-element.editor-scrollable').first();
   await surface.click({ position: { x: 16, y: 16 } });
@@ -310,7 +316,48 @@ async function addHeadComment(page: Page, body: string, lineNumber = 10, selecte
   await page.locator('.monaco-anchor-zone--composer textarea').fill(body);
   const accepted = page.waitForResponse((response) => response.url().includes('/api/draft/mutations'));
   await page.locator('.monaco-anchor-zone--composer button').filter({ hasText: 'Add comment' }).click();
-  expect((await accepted).status()).toBe(201);
+  const response = await accepted;
+  expect(response.status()).toBe(201);
+  const result = (await response.json()) as { kind: string; draft?: { comments: ReadonlyArray<{ id: string }> } };
+  if (result.kind !== 'accepted' || result.draft === undefined) {
+    throw new Error(`[behavioral] comment was not accepted: ${JSON.stringify(result)}`);
+  }
+  return result.draft.comments.at(-1)!.id;
+}
+
+// A second comment in a file that already holds an open thread: the go-to-line quick input
+// `addHeadComment` relies on (`Meta+g`) is unreliable once a thread's own navigation actions
+// are registered on the same diff editor, so this instead clicks on an already-rendered,
+// already-visible line (the first comment's own anchor line) and walks the cursor down with
+// `ArrowDown`, which both repositions the cursor and reveals the target row through Monaco's
+// own normal cursor-follow scrolling — never a keyboard shortcut that could be reassigned.
+async function addHeadCommentBelowVisibleLine(
+  page: Page,
+  body: string,
+  lineNumber: number,
+  selectedText: string,
+  visibleAnchorText: string,
+  linesBelowAnchor: number,
+): Promise<string> {
+  await page.getByRole('treeitem', { name: /changed\.ts/ }).click({ timeout: 10_000 });
+  const anchorLine = page.locator('.monaco-diff-editor .editor.modified .view-line').filter({ hasText: visibleAnchorText });
+  await expect(anchorLine).toBeVisible();
+  await anchorLine.click();
+  for (let step = 0; step < linesBelowAnchor; step += 1) await page.keyboard.press('ArrowDown');
+  const line = page.locator('.monaco-diff-editor .editor.modified .view-line').filter({ hasText: selectedText });
+  await expect(line).toBeVisible();
+  await line.click();
+  await page.getByRole('button', { name: new RegExp(`^Add comment to (?:head|postimage) line ${lineNumber}$`, 'u') }).click({ timeout: 10_000 });
+  await page.locator('.monaco-anchor-zone--composer textarea').fill(body);
+  const accepted = page.waitForResponse((response) => response.url().includes('/api/draft/mutations'));
+  await page.locator('.monaco-anchor-zone--composer button').filter({ hasText: 'Add comment' }).click();
+  const response = await accepted;
+  expect(response.status()).toBe(201);
+  const result = (await response.json()) as { kind: string; draft?: { comments: ReadonlyArray<{ id: string }> } };
+  if (result.kind !== 'accepted' || result.draft === undefined) {
+    throw new Error(`[behavioral] comment was not accepted: ${JSON.stringify(result)}`);
+  }
+  return result.draft.comments.at(-1)!.id;
 }
 
 /**
@@ -689,6 +736,168 @@ test('attached range review stays silent until Finish then emits one canonical V
     expect(existsSync(join(fixture.root, RENAME_MAP.repoStateDir.replace(/\/$/, ''), 'drafts'))).toBe(false);
     await registerSourceControlAssertion('range-finish', before, fixture);
     completedScenarios.add('range-finish');
+    closeAttachedCliFiles(running);
+    closed = true;
+  } finally {
+    if (running.child.exitCode === null && running.child.signalCode === null) {
+      running.child.kill('SIGINT');
+      await waitForAttachedExit(running);
+    }
+    if (!closed) closeAttachedCliFiles(running);
+    await fixture.cleanup();
+  }
+});
+
+interface SpawnedAgentChild {
+  readonly child: ChildProcess;
+  readonly stdoutPath: string;
+  readonly stderrPath: string;
+  readonly stdoutDescriptor: number;
+  readonly stderrDescriptor: number;
+}
+
+// A `wait`/`reply` child of the packaged CLI, resolving its session from the fixture's nested
+// cwd (never a port) — mirrors tests/e2e/agent-wait-reply.spec.ts's `spawnAgentChild`/
+// `waitForExit`/`finishChild` harness shape, built against `acceptance.launch` (the installed
+// packaged binary) instead of `dist/bin/*.mjs` directly, since this spec's other cases prove
+// the packaged artifact rather than the repo-local build.
+function spawnAgentSubcommand(args: readonly string[], cwd: string, stdinBody?: string): SpawnedAgentChild {
+  const stdoutPath = join(acceptance.root, `agent-child-stdout-${crypto.randomUUID()}.log`);
+  const stderrPath = join(acceptance.root, `agent-child-stderr-${crypto.randomUUID()}.log`);
+  const stdoutDescriptor = openSync(stdoutPath, 'w');
+  const stderrDescriptor = openSync(stderrPath, 'w');
+  const child = spawn(acceptance.launch.command, [...acceptance.launch.args, ...args], {
+    cwd,
+    env: { ...acceptance.env, PATH: `${fakeBinRoot}:${acceptance.env.PATH ?? ''}` },
+    stdio: [stdinBody === undefined ? 'ignore' : 'pipe', stdoutDescriptor, stderrDescriptor],
+  });
+  if (stdinBody !== undefined) child.stdin!.end(stdinBody);
+  return { child, stdoutPath, stderrPath, stdoutDescriptor, stderrDescriptor };
+}
+
+// Awaited as a condition separate from reading the child's stdout/stderr files, and strictly
+// before any such read (30-RESEARCH.md Pitfall 9) — never inferred from the files' contents.
+async function waitForAgentChildExit(child: ChildProcess): Promise<number | null> {
+  if (child.exitCode !== null || child.signalCode !== null) return child.exitCode;
+  const { promise, resolve: resolveExit, reject } = Promise.withResolvers<number | null>();
+  child.once('error', reject);
+  child.once('exit', resolveExit);
+  return await promise;
+}
+
+async function finishAgentSubcommand(
+  spawned: SpawnedAgentChild,
+): Promise<Readonly<{ code: number | null; stdout: string; stderr: string }>> {
+  const code = await waitForAgentChildExit(spawned.child);
+  closeSync(spawned.stdoutDescriptor);
+  closeSync(spawned.stderrDescriptor);
+  return { code, stdout: readFileSync(spawned.stdoutPath, 'utf8'), stderr: readFileSync(spawned.stderrPath, 'utf8') };
+}
+
+test('a real conversation session answered through the real wait and reply commands delivers a V7 export whose Markdown shows both authors and the unanswered thread', async ({ browser, page }, testInfo) => {
+  assertChromium(browser, testInfo);
+  const fixture = await createDirtyGitFixture('branch-to-worktree', 8);
+  const selections = { base: fixture.baseRef, head: fixture.headRef };
+  const running = startAttachedCli(fixture, selections, {
+    kind: `${RENAME_MAP.kindPrefix}.review-request`,
+    schemaVersion: 1,
+    mode: 'revisions',
+    conversation: true,
+    revisions: { base: selections.base, head: selections.head },
+  });
+  let closed = false;
+
+  try {
+    const url = await waitForAttachedLoopbackUrl(running);
+    expect(readFileSync(running.stdoutPath)).toEqual(Buffer.alloc(0));
+    const stderrAtLaunch = readFileSync(running.stderrPath, 'utf8');
+    const sessionIdMatch = stderrAtLaunch.match(new RegExp(`${RENAME_MAP.binCommand} wait --session (\\S+)`, 'u'));
+    expect(sessionIdMatch?.[1], `[behavioral] attached session did not print its session id on stderr:\n${stderrAtLaunch}`).toBeDefined();
+    const sessionId = sessionIdMatch![1]!;
+
+    await openAcceptanceRuntimeSession(page, url);
+    await openReviewNotes(page);
+
+    // The developer comment the agent will receive and answer, left through the real browser
+    // UI (never a raw fetch to /api/draft/mutations).
+    const answeredCommentId = await addHeadComment(page, 'Can you take a look at this?', 10, 'export const stableContext10 = 10;');
+
+    const firstWait = spawnAgentSubcommand(['wait', '--session', sessionId], fixture.nestedCwd);
+    const firstWaitResult = await finishAgentSubcommand(firstWait);
+    expect(firstWaitResult.code, `[behavioral] wait exited non-zero:\n${firstWaitResult.stderr}`).toBe(0);
+    const firstWaitResponse = AgentWaitResponseSchema.parse(JSON.parse(firstWaitResult.stdout)) as AgentWaitResponse;
+    if (firstWaitResponse.status !== 'events') throw new Error(`[behavioral] expected 'events', got ${firstWaitResponse.status}`);
+    expect(Object.keys(firstWaitResponse.threads)).toContain(answeredCommentId);
+
+    const reply = spawnAgentSubcommand(
+      ['reply', answeredCommentId, '--session', sessionId],
+      fixture.nestedCwd,
+      'Looking into it now.',
+    );
+    const replyResult = await finishAgentSubcommand(reply);
+    expect(replyResult.code, `[behavioral] reply exited non-zero:\n${replyResult.stderr}`).toBe(0);
+    const replyResponse = AgentReplyResultSchema.parse(JSON.parse(replyResult.stdout)) as AgentReplyResult;
+    expect(replyResponse.status).toBe('accepted');
+
+    // Re-wait with the cursor the first wait returned (the normal agent loop, 28-04-SUMMARY):
+    // this is what actually acknowledges the answered comment's message — a `wait` with no
+    // `--after` never advances the acknowledged cursor. Nothing new is logged for the agent's
+    // own reply, so this holds open until its short timeout and returns idle; that is the
+    // genuine drain, not a fast path standing in for it.
+    const ackWait = spawnAgentSubcommand(
+      ['wait', '--session', sessionId, '--after', String(firstWaitResponse.cursor), '--timeout', '1'],
+      fixture.nestedCwd,
+    );
+    const ackWaitResult = await finishAgentSubcommand(ackWait);
+    expect(ackWaitResult.code, `[behavioral] ack wait exited non-zero:\n${ackWaitResult.stderr}`).toBe(0);
+    AgentWaitResponseSchema.parse(JSON.parse(ackWaitResult.stdout));
+
+    // A second developer comment, left after the agent stopped answering — never delivered to
+    // any wait call, so it must report as not received and not answered. Collapse the first
+    // thread back to its single-line marker first, purely to keep the layout predictable for
+    // the line locator below.
+    await page.getByRole('button', { name: 'Collapse all threads' }).click();
+    const unansweredCommentId = await addHeadCommentBelowVisibleLine(
+      page,
+      'Any update on this?',
+      11,
+      'export const stableContext11 = 11;',
+      'export const stableContext10 = 10;',
+      1,
+    );
+
+    const finished = page.waitForResponse((response) => response.url().includes('/api/review-completion/finish'));
+    await page.getByRole('region', { name: 'Finish attached review' }).getByRole('button', { name: 'Finish review', exact: true }).click();
+    expect((await finished).status()).toBe(201);
+    expect(await waitForAttachedExit(running)).toBe(0);
+
+    const stdout = readFileSync(running.stdoutPath);
+    expect(stdout.at(-1)).not.toBe(0x0a);
+    const document = parseCanonicalReviewExport(stdout);
+    expect(document.schemaVersion).toBe(7);
+    if (document.schemaVersion !== 7) throw new Error('[behavioral] expected a schemaVersion 7 export');
+
+    const allComments = document.files.flatMap((file) => file.comments);
+    const answeredThread = allComments.find((comment) => comment.id === answeredCommentId);
+    const unansweredThread = allComments.find((comment) => comment.id === unansweredCommentId);
+    expect(answeredThread, '[behavioral] answered comment missing from export').toBeDefined();
+    expect(unansweredThread, '[behavioral] unanswered comment missing from export').toBeDefined();
+
+    expect(answeredThread!.agent).toEqual({ received: true, answered: true });
+    expect(answeredThread!.replies.map((threadReply) => threadReply.author)).toEqual(['agent']);
+    expect(answeredThread!.replies[0]!.agent).toBeUndefined();
+
+    expect(unansweredThread!.agent.received).toBe(false);
+    expect(unansweredThread!.agent.answered).toBe(false);
+    expect(unansweredThread!.replies).toEqual([]);
+
+    const markdown = renderReviewMarkdown(stdout);
+    expect(markdown).toContain('Message 1 — developer at');
+    expect(markdown).toContain('Message 2 — agent at');
+    expect(markdown).toContain('## Unanswered at Finish');
+    expect(markdown).toContain(`\`${unansweredCommentId}\``);
+    expect(markdown).not.toContain(`\`${answeredCommentId}\` at`);
+
     closeAttachedCliFiles(running);
     closed = true;
   } finally {
