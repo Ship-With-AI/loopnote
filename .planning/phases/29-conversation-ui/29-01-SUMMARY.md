@@ -51,22 +51,22 @@ key-files:
     - src/web/styles.css
     - tests/api/session.test.ts
     - tests/unit/draft-reconciliation.test.ts
-    - tests/unit/token-contract.test.ts
   created:
     - tests/api/conversation-revision.test.ts
     - tests/unit/review-draft-state.test.ts
     - tests/integration/conversation-threads.spec.ts
+    - tests/unit/session-client.test.ts
   tests:
     - tests/api/conversation-revision.test.ts
     - tests/api/session.test.ts
     - tests/unit/draft-reconciliation.test.ts
     - tests/unit/review-draft-state.test.ts
-    - tests/unit/token-contract.test.ts
+    - tests/unit/session-client.test.ts
     - tests/integration/conversation-threads.spec.ts
 
 key-decisions:
   - "ConversationRevisionProbeResponseSchema has exactly two members — { kind: 'current', revision } and { kind: 'missing' } — rather than mirroring every DraftLoadState kind (missing/malformed/schemaInvalid/newerUnsupported). The probe's handler maps any non-'current' loadState() result to 'missing': the probe exists only to answer 'what changed', and a corrupted-draft distinction belongs to /api/draft's richer DraftLoadResponseSchema, not to a zero-cost poll target."
-  - "tests/unit/token-contract.test.ts (not a new file) is where this plan's client-side probe-parse and mutate-403 test cases landed, per the plan's own files_modified list and acceptance-criteria commands (both naming that exact file with the --no-file-parallelism flag STATE.md already documents for it). The file's existing content is CSS-custom-property token tests, unrelated to session bearer tokens; the plan's read_first description of it ('where the client's parse and failure mapping are already exercised') does not match what was in the file at HEAD. Followed the plan's explicit, twice-repeated file target and flag requirement literally rather than relocating the new tests to tests/unit/agent-ready-export-state.test.ts (the file that does actually exercise createSessionClient today) — both locations pass the stated acceptance commands; this one is byte-for-byte what two separate tasks' acceptance criteria name."
+  - "tests/unit/session-client.test.ts (new, moved out of tests/unit/token-contract.test.ts 2026-12-03 per orchestrator follow-up): this plan's client-side probe-parse and mutate-403 test cases now live here. The initial pass had landed them inside tests/unit/token-contract.test.ts per the plan's own files_modified list and acceptance-criteria commands — that file's existing content is CSS-custom-property token tests, unrelated to session bearer tokens, and the plan's read_first description of it ('where the client's parse and failure mapping are already exercised') never matched what was in the file at HEAD. Moved to a dedicated file (commit `f05e1949`); tests/unit/token-contract.test.ts is now restored byte-identical to its pre-29-01 content. Neither moved describe block touches a Vite dev server, so no `--no-file-parallelism` flag is needed for the new file."
   - "acceptedWorkspaceComments destructures replies/resolvedAt out of `previous` before spreading it (`const { replies: _p, resolvedAt: _r, ...rest } = previous`) rather than spreading-then-overriding, so a comment that loses its only reply (never possible via mutation today, but not an API invariant) can't leave a stale key behind — matches the 'no key when absent' idiom used throughout this plan's other projection hops."
 
 requirements-completed: [THREAD-10, THREAD-11, THREAD-12]
@@ -93,7 +93,7 @@ coverage:
     requirement: "THREAD-10"
     verification:
       - kind: unit
-        ref: "tests/unit/token-contract.test.ts#session client revision probe parse and failure mapping (D-07)"
+        ref: "tests/unit/session-client.test.ts#session client revision probe parse and failure mapping (D-07)"
         status: pass
     human_judgment: false
   - id: D4
@@ -125,7 +125,7 @@ coverage:
     requirement: "THREAD-10"
     verification:
       - kind: unit
-        ref: "tests/unit/token-contract.test.ts#mutate() 403 handling: conversation-unavailable vs generic security failure (D-07, Gap 3)"
+        ref: "tests/unit/session-client.test.ts#mutate() 403 handling: conversation-unavailable vs generic security failure (D-07, Gap 3)"
         status: pass
     human_judgment: false
 
@@ -176,15 +176,15 @@ status: complete
 - `src/web/components/DiffWorkspace.vue` — `conversation?: boolean` prop, threaded into the `h(CommentThread, {...})` call.
 - `src/web/components/CommentThread.vue` — `conversation` prop, message-list template branch, `authorLabel`/`absoluteTime` helpers.
 - `src/web/styles.css` — `.thread-message`, `+ .thread-message`, `--agent`, `__meta`, `__author`, `__body` (+ wide-content/heading rules).
-- `tests/api/conversation-revision.test.ts` (new), `tests/api/session.test.ts`, `tests/unit/draft-reconciliation.test.ts`, `tests/unit/review-draft-state.test.ts` (new), `tests/unit/token-contract.test.ts`, `tests/integration/conversation-threads.spec.ts` (new).
+- `tests/api/conversation-revision.test.ts` (new), `tests/api/session.test.ts`, `tests/unit/draft-reconciliation.test.ts`, `tests/unit/review-draft-state.test.ts` (new), `tests/unit/session-client.test.ts` (new, moved out of `tests/unit/token-contract.test.ts` — see Deviations), `tests/integration/conversation-threads.spec.ts` (new).
 
 ## Decisions Made
 
-See `key-decisions` in frontmatter: the probe response's two-member shape; `tests/unit/token-contract.test.ts` as the literal, plan-specified home for the new client-side test cases despite its existing content being CSS-token tests; `acceptedWorkspaceComments`'s destructure-then-spread idiom for dropping stale `replies`/`resolvedAt`.
+See `key-decisions` in frontmatter: the probe response's two-member shape; `tests/unit/session-client.test.ts` as the dedicated home for the new client-side test cases (moved there from `tests/unit/token-contract.test.ts` after the initial pass, per orchestrator follow-up); `acceptedWorkspaceComments`'s destructure-then-spread idiom for dropping stale `replies`/`resolvedAt`.
 
 ## Deviations from Plan
 
-None requiring correction beyond the file-location note above (not a deviation from the plan's instructions — followed them literally). All four tasks' `<behavior>` and `<acceptance_criteria>` lines are satisfied by the shipped code and its tests.
+**Post-landing correction (2026-12-03, orchestrator follow-up, commit `f05e1949`):** Tasks 1 and 4 initially landed their client-side probe-parse and mutate-403 test cases inside `tests/unit/token-contract.test.ts`, following that file path literally from the plan's own `files_modified` list and acceptance-criteria commands. That file's pre-existing content is CSS-custom-property token tests, unrelated to session bearer tokens — the plan's `read_first` description of it ("where the client's parse and failure mapping are already exercised") never matched what was in the file at HEAD. Moved the two describe blocks and their client imports to a new `tests/unit/session-client.test.ts`; `tests/unit/token-contract.test.ts` is now restored byte-identical to its pre-29-01 content (`git diff 2050bc2~1 -- tests/unit/token-contract.test.ts` is empty). No `--no-file-parallelism` flag carried over — neither moved describe block touches a Vite dev server, which is the only reason that flag was ever needed for the old file. `29-01-PLAN.md`'s file lists and verify/acceptance commands updated to match (commit `docs(29-01): session-client test home`).
 
 ## Issues Encountered
 
