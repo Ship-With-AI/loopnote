@@ -1,13 +1,15 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { PinnedComparison } from '../../src/contracts/comparison.js';
+import { comparisonKey } from '../../src/domain/comparison-key.js';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
-import { createSessionApp } from '../../src/server/app.js';
+import { createSessionApp, type SessionApp } from '../../src/server/app.js';
 
 const token = 't'.repeat(43);
 const agentToken = 'a'.repeat(43);
@@ -19,7 +21,7 @@ const agentHeaders = { host, authorization: `Bearer ${agentToken}` };
 const securityMessage =
   `This request is not available in the current session. Relaunch ${RENAME_MAP.displayName} from the terminal.`;
 
-const apps = new Set<FastifyInstance>();
+const apps = new Set<SessionApp>();
 const roots: string[] = [];
 
 function exactPath(value: string) {
@@ -62,7 +64,7 @@ async function root(): Promise<string> {
   return value;
 }
 
-function buildApp(repositoryRoot: string): FastifyInstance {
+function buildApp(repositoryRoot: string): SessionApp {
   const app = createSessionApp(comparison(repositoryRoot), {
     sessionToken: token,
     agentToken,
@@ -215,5 +217,141 @@ describe('GET /api/agent/wait', () => {
     const response = await app.inject({ method: 'GET', url: waitUrl(), headers: browserHeaders });
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ code: 'request-unavailable', message: securityMessage });
+  });
+});
+
+describe('cursor semantics over HTTP (D-02, D-03)', () => {
+  test('a wait that times out with nothing new answers idle with the caller\'s cursor unchanged', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = buildApp(await root());
+      const pending = app.inject({ method: 'GET', url: waitUrl({ after: 0, timeout: 5 }), headers: agentHeaders });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const response = await pending;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ status: 'idle', cursor: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('resending an already-used cursor re-delivers the identical event array', async () => {
+    const app = buildApp(await root());
+    const posted = await postComment(app, 0, 'Replay me.');
+    expect(posted.statusCode).toBe(201);
+
+    const first = await app.inject({ method: 'GET', url: waitUrl({ after: 0, timeout: 5 }), headers: agentHeaders });
+    const second = await app.inject({ method: 'GET', url: waitUrl({ after: 0, timeout: 5 }), headers: agentHeaders });
+    expect(second.json()).toEqual(first.json());
+  });
+});
+
+describe('revision reset via draft recovery (D-03)', () => {
+  test('a wait carrying a pre-recovery cursor receives the events recorded after the revision counter restarts, instead of idling forever', async () => {
+    const repositoryRoot = await root();
+    const bytes = Buffer.from('{"schemaVersion": 1, "invalid": true}', 'utf8');
+    const fingerprint = createHash('sha256').update(bytes).digest('hex');
+    const directory = join(repositoryRoot, RENAME_MAP.repoStateDir.replace(/\/$/, ''), 'drafts');
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, `${comparisonKey('1'.repeat(40), '2'.repeat(40))}.json`), bytes);
+
+    const app = buildApp(repositoryRoot);
+    const recovered = await app.inject({
+      method: 'POST',
+      url: '/api/draft/recovery',
+      headers: browserHeaders,
+      payload: { expectedFingerprint: fingerprint },
+    });
+    expect(recovered.statusCode).toBe(201);
+
+    const posted = await postComment(app, 0, 'After recovery.');
+    expect(posted.statusCode).toBe(201);
+
+    // A cursor from before the reset (the recovered draft's revision starts at 0, so any
+    // cursor an agent held pre-corruption is now ahead of the observed revision) must still
+    // deliver the post-recovery comment rather than idle for the rest of the session (D-03).
+    const response = await app.inject({ method: 'GET', url: waitUrl({ after: 5, timeout: 5 }), headers: agentHeaders });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { status: string; events: readonly unknown[] };
+    expect(body.status).toBe('events');
+    expect(body.events).toHaveLength(1);
+  });
+});
+
+describe('event kinds over HTTP (D-05, D-15)', () => {
+  test('an accepted resolveComment appends one resolved event', async () => {
+    const app = buildApp(await root());
+    const added = await postComment(app, 0, 'To resolve.');
+    const commentId = addedCommentId(added);
+    const resolved = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers: browserHeaders,
+      payload: { type: 'resolveComment', expectedRevision: 1, commentId },
+    });
+    expect(resolved.statusCode).toBe(200);
+
+    const response = await app.inject({ method: 'GET', url: waitUrl({ after: 1, timeout: 5 }), headers: agentHeaders });
+    const body = response.json() as { events: Array<{ kind: string; threadId: string }> };
+    expect(body.events).toEqual([{ kind: 'resolved', cursor: 2, threadId: commentId }]);
+  });
+
+  test('an accepted reopenComment appends one reopened event', async () => {
+    const app = buildApp(await root());
+    const added = await postComment(app, 0, 'To resolve then reopen.');
+    const commentId = addedCommentId(added);
+    const resolved = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers: browserHeaders,
+      payload: { type: 'resolveComment', expectedRevision: 1, commentId },
+    });
+    expect(resolved.statusCode).toBe(200);
+    const reopened = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers: browserHeaders,
+      payload: { type: 'reopenComment', expectedRevision: 2, commentId },
+    });
+    expect(reopened.statusCode).toBe(200);
+
+    const response = await app.inject({ method: 'GET', url: waitUrl({ after: 2, timeout: 5 }), headers: agentHeaders });
+    const body = response.json() as { events: Array<{ kind: string; threadId: string }> };
+    expect(body.events).toEqual([{ kind: 'reopened', cursor: 3, threadId: commentId }]);
+  });
+
+  test('a developer reply to a resolved thread appends exactly one reply event, and the thread it carries shows the open state', async () => {
+    const app = buildApp(await root());
+    const added = await postComment(app, 0, 'Will be resolved then replied.');
+    const commentId = addedCommentId(added);
+    const resolved = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers: browserHeaders,
+      payload: { type: 'resolveComment', expectedRevision: 1, commentId },
+    });
+    expect(resolved.statusCode).toBe(200);
+    const replied = await app.inject({
+      method: 'POST',
+      url: '/api/draft/mutations',
+      headers: browserHeaders,
+      payload: {
+        type: 'addReply',
+        expectedRevision: 2,
+        commentId,
+        replyId: 'reply_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        body: 'Reopening reply.',
+      },
+    });
+    expect(replied.statusCode).toBe(200);
+
+    const response = await app.inject({ method: 'GET', url: waitUrl({ after: 2, timeout: 5 }), headers: agentHeaders });
+    const body = response.json() as {
+      events: Array<{ kind: string; threadId: string }>;
+      threads: Record<string, { state: string }>;
+    };
+    expect(body.events).toHaveLength(1);
+    expect(body.events[0]!.kind).toBe('reply');
+    expect(body.threads[body.events[0]!.threadId]?.state).toBe('open');
   });
 });

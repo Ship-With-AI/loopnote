@@ -430,6 +430,7 @@ export const AgentWaitResponseSchema = z
         cursor: RevisionSchema,
         events: z.array(ConversationEventSchema).max(50).readonly(),
         threads: z.record(CommentIdSchema, ConversationThreadSchema),
+        more: z.boolean().optional(),
       })
       .readonly(),
     z.strictObject({ status: z.literal('idle'), cursor: RevisionSchema }).readonly(),

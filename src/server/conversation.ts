@@ -1,6 +1,7 @@
 import {
   AgentWaitResponseSchema,
   type AgentWaitResponse,
+  type ConversationEvent,
   type ConversationThread,
 } from '../contracts/api.js';
 import type { ReplyAuthor, ReviewDraftV1 } from '../contracts/draft.js';
@@ -43,13 +44,24 @@ export type WaitInput = Readonly<{
 
 export type ConversationCoordinator = Readonly<{
   recordAccepted: (input: RecordAcceptedInput) => void;
+  recordReset: (draft: ReviewDraftV1) => void;
   wait: (input: WaitInput) => Promise<AgentWaitResponse | undefined>;
+  endAllWaiters: () => Promise<void>;
 }>;
 
 export type CreateConversationCoordinatorOptions = Readonly<{
   readonly hydrateThreads: HydrateThreadsPort;
   readonly isTerminal: () => boolean;
 }>;
+
+// D-13: at most 50 events per response, and a fixed byte budget over the serialised response —
+// whichever bound ends the batch first. The count bound alone is not enough: D-06 requires the
+// whole thread in every event, and a thread may legally carry 500 replies of 100 000 characters
+// each, so fifty events on one churning thread can reach hundreds of megabytes even with one
+// thread payload per response. The byte budget mirrors MAX_INLINE_TEXT_BYTES's order of
+// magnitude for a single frozen blob.
+const MAX_EVENTS_PER_RESPONSE = 50;
+const MAX_RESPONSE_BYTES = 1_048_576;
 
 // Pattern 3 (28-RESEARCH.md): a single total function over the accepted mutation type and
 // the trusted, server-assigned reply author. An agent-authored reply derives to no kind at
@@ -83,55 +95,107 @@ function deriveEventKind(
 export function createConversationCoordinator(
   options: CreateConversationCoordinatorOptions,
 ): ConversationCoordinator {
-  const log: LogEntry[] = [];
+  let log: LogEntry[] = [];
   const waiters = new Set<Waiter>();
   let revision = 0;
+  let ended = false;
 
-  function computeEventsSince(cursor: number): Readonly<{ readonly revision: number; readonly entries: readonly LogEntry[] }> {
-    return { revision, entries: log.filter((entry) => entry.revision > cursor) };
-  }
-
+  // Builds at most one response for a non-empty entry slice: hydrates every distinct thread the
+  // first `MAX_EVENTS_PER_RESPONSE` entries name in one call (D-06's one-thread-per-response
+  // rule), then appends events one at a time, stopping — but always after at least one — the
+  // moment the next addition would push the serialised response past the byte budget. A batch
+  // bound by either count or bytes answers with the last delivered event's revision and `more:
+  // true`; an untruncated batch answers with the full synchronous snapshot revision, since an
+  // accepted mutation that produced no event can have advanced the revision past the last event
+  // delivered (D-03, D-13).
   async function render(
-    revisionAtSnapshot: number,
+    snapshotRevision: number,
     entries: readonly LogEntry[],
   ): Promise<AgentWaitResponse> {
-    const distinctIds = [...new Set(entries.map((entry) => entry.threadId))];
+    const capped = entries.slice(0, MAX_EVENTS_PER_RESPONSE);
+    const distinctIds = [...new Set(capped.map((entry) => entry.threadId))];
     const hydrated = await options.hydrateThreads(distinctIds);
-    const threads: Record<string, ConversationThread> = {};
-    for (const id of distinctIds) {
-      const thread = hydrated.get(id);
-      if (thread !== undefined) threads[id] = thread;
+
+    let events: ConversationEvent[] = [];
+    let threads: Record<string, ConversationThread> = {};
+    let byteTruncated = false;
+    let processedThrough = snapshotRevision;
+
+    for (const entry of capped) {
+      const thread = hydrated.get(entry.threadId);
+      if (thread === undefined) {
+        // The comment no longer exists (deleted since the event was logged): drop it, never
+        // redeliver it, and still advance the resumption point past it.
+        processedThrough = entry.revision;
+        continue;
+      }
+      const nextEvent: ConversationEvent = { kind: entry.kind, cursor: entry.revision, threadId: entry.threadId };
+      const nextEvents = [...events, nextEvent];
+      const hasThread = entry.threadId in threads;
+      const nextThreads = hasThread ? threads : { ...threads, [entry.threadId]: thread };
+      if (events.length > 0) {
+        const size = Buffer.byteLength(
+          JSON.stringify({ status: 'events', cursor: entry.revision, events: nextEvents, threads: nextThreads }),
+          'utf8',
+        );
+        if (size > MAX_RESPONSE_BYTES) {
+          byteTruncated = true;
+          break;
+        }
+      }
+      events = nextEvents;
+      threads = nextThreads;
+      processedThrough = entry.revision;
     }
-    const events = entries
-      .filter((entry) => hydrated.has(entry.threadId))
-      .map((entry) => ({ kind: entry.kind, cursor: entry.revision, threadId: entry.threadId }));
+
+    const truncated = byteTruncated || entries.length > capped.length;
     return AgentWaitResponseSchema.parse({
       status: 'events',
-      cursor: revisionAtSnapshot,
+      cursor: truncated ? processedThrough : snapshotRevision,
       events,
       threads,
+      ...(truncated ? { more: true } : {}),
     });
   }
 
   function recordAccepted(input: RecordAcceptedInput): void {
+    if (ended) return;
     const kind = deriveEventKind(input.mutationType, input.replyAuthor);
     revision = input.draft.revision;
-    if (kind === undefined || input.commentId === undefined) return;
-    if (!(input.draft.revision > input.appliedAgainstRevision)) return;
-    const entry: LogEntry = { revision, kind, threadId: input.commentId };
-    log.push(entry);
+    const advanced = input.draft.revision > input.appliedAgainstRevision;
+    if (kind !== undefined && input.commentId !== undefined && advanced) {
+      log.push({ revision, kind, threadId: input.commentId });
+    }
     for (const waiter of waiters) {
       if (waiter.cursor < revision) waiter.resolve('events');
     }
   }
 
+  // A draft recovery restarts the revision counter at zero (D-03): without this, a feed whose
+  // observed revision was already past zero would never see another advance and `wait` would
+  // answer idle for the rest of the session. Clearing the log and re-seeding the observed
+  // revision from the recovered draft, then waking every current waiter so it re-snapshots
+  // against the new, smaller revision line, is what keeps the feed alive across a reset.
+  function recordReset(draft: ReviewDraftV1): void {
+    if (ended) return;
+    log = [];
+    revision = draft.revision;
+    for (const waiter of waiters) waiter.resolve('events');
+  }
+
   async function wait(input: WaitInput): Promise<AgentWaitResponse | undefined> {
-    const cursor = input.after ?? 0;
-    if (options.isTerminal()) {
-      return AgentWaitResponseSchema.parse({ status: 'ended', cursor });
+    const suppliedCursor = input.after ?? 0;
+    if (ended || options.isTerminal()) {
+      return AgentWaitResponseSchema.parse({ status: 'ended', cursor: suppliedCursor });
     }
 
-    const initial = computeEventsSince(cursor);
+    // A cursor ahead of the observed revision can only mean the caller is holding a pre-reset
+    // value against a feed whose revision counter just restarted lower: treat it as the start of
+    // the (post-reset) session rather than as a value no future entry could ever exceed, or the
+    // agent would see silence for the rest of the session (D-03).
+    const cursor = suppliedCursor > revision ? 0 : suppliedCursor;
+
+    const initial = { revision, entries: log.filter((entry) => entry.revision > cursor) };
     if (initial.entries.length > 0) {
       return render(initial.revision, initial.entries);
     }
@@ -150,12 +214,12 @@ export function createConversationCoordinator(
       const status = await outcome.promise;
       if (status === 'aborted') return undefined;
       if (status === 'ended') {
-        return AgentWaitResponseSchema.parse({ status: 'ended', cursor });
+        return AgentWaitResponseSchema.parse({ status: 'ended', cursor: suppliedCursor });
       }
-      const after = computeEventsSince(cursor);
+      const after = { revision, entries: log.filter((entry) => entry.revision > cursor) };
       return after.entries.length > 0
         ? render(after.revision, after.entries)
-        : AgentWaitResponseSchema.parse({ status: 'idle', cursor });
+        : AgentWaitResponseSchema.parse({ status: 'idle', cursor: suppliedCursor });
     } finally {
       clearTimeout(timer);
       waiters.delete(waiter);
@@ -163,5 +227,18 @@ export function createConversationCoordinator(
     }
   }
 
-  return Object.freeze({ recordAccepted, wait });
+  // Resolves every in-flight waiter with `ended`, flips the terminal flag so both `wait` entry
+  // points answer `ended` immediately from then on, and awaits each waiter's response-flushed
+  // promise before returning — without that await, this resolves a few milliseconds before the
+  // bytes reach the socket, and a shutdown funnel racing this call's return would tear the
+  // connection down before the client ever sees the `ended` body (D-17, Pitfall 7).
+  async function endAllWaiters(): Promise<void> {
+    ended = true;
+    const pending = [...waiters];
+    waiters.clear();
+    for (const waiter of pending) waiter.resolve('ended');
+    await Promise.all(pending.map((waiter) => waiter.settled));
+  }
+
+  return Object.freeze({ recordAccepted, recordReset, wait, endAllWaiters });
 }

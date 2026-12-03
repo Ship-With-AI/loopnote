@@ -195,8 +195,21 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
         if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 600) {
           return unavailable(reply, 400);
         }
-        const result = await capabilities.conversation!.wait({ after, timeoutMs: timeoutSeconds * 1000 });
+        const settled = Promise.withResolvers<void>();
+        reply.raw.once('finish', () => settled.resolve());
+        reply.raw.once('close', () => settled.resolve());
+        const result = await capabilities.conversation!.wait({
+          after,
+          timeoutMs: timeoutSeconds * 1000,
+          signal: request.signal,
+          settled: settled.promise,
+        });
         if (result === undefined) {
+          // The connection is already gone (client disconnect / signal abort): hijacking
+          // tells Fastify not to attempt to write a response to a destroyed socket, which
+          // would otherwise race the abort-driven teardown that already rejected the
+          // client's own inject()/fetch() promise (D-12).
+          reply.hijack();
           return;
         }
         return AgentWaitResponseSchema.parse(result);
@@ -645,6 +658,9 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
         return unavailable(reply, 400);
       }
       const result = await capabilities.draftStore.recover(input.data);
+      if (result.kind === 'recovered') {
+        capabilities.conversation?.recordReset(result.draft);
+      }
       let response: ApiDraftRecoveryResult;
       if (result.kind === 'recoveryUnavailable') {
         response = DraftRecoveryResultSchema.parse({ kind: result.kind, load: publicLoad(result.load) });
