@@ -27,11 +27,11 @@ Research: `.planning/research/SUMMARY.md`. IDs continue each category's numberin
 ### Conversation Protocol
 
 - [x] **PROTO-01**: An agent opts into a conversation through a field on the stdin review request in any mode (revisions, patch, uncommitted, files); requests without it behave exactly as in 2.2 (one-shot, same export versions), and interactive TTY launches are unchanged.
-- [ ] **PROTO-02**: `loopnote wait`, run from the reviewed repository, returns every developer comment and reply created since a given cursor — each with its thread history, file path, anchor lines, and code excerpt — plus a new cursor.
-- [ ] **PROTO-03**: `loopnote wait` returns a successful "nothing new" result carrying the unchanged cursor when its caller-chosen timeout elapses (the default fits inside a 2-minute tool-call limit); repeated calls with a cursor never lose or duplicate an event.
-- [ ] **PROTO-04**: `loopnote reply <thread>` posts the agent's answer, read from stdin or a file, to that thread and reports the accepted reply.
-- [ ] **PROTO-05**: `wait` and `reply` locate the running conversation session for the current repository automatically; when more than one is live, they fail with a message listing the sessions and accept an explicit session selection.
-- [ ] **PROTO-06**: After Finish, an in-flight `wait` returns "session ended", any later `reply` fails with a clear error, and the attached process still writes exactly one export to stdout and exits 0.
+- [x] **PROTO-02**: `loopnote wait`, run from the reviewed repository, returns every developer comment and reply created since a given cursor — each with its thread history, file path, anchor lines, and code excerpt — plus a new cursor.
+- [x] **PROTO-03**: `loopnote wait` returns a successful "nothing new" result carrying the unchanged cursor when its caller-chosen timeout elapses (the default fits inside a 2-minute tool-call limit); repeated calls with a cursor never lose or duplicate an event.
+- [x] **PROTO-04**: `loopnote reply <thread>` posts the agent's answer, read from stdin or a file, to that thread and reports the accepted reply.
+- [x] **PROTO-05**: `wait` and `reply` locate the running conversation session for the current repository automatically; when more than one is live, they fail with a message listing the sessions and accept an explicit session selection.
+- [x] **PROTO-06**: After Finish, an in-flight `wait` returns "session ended", any later `reply` fails with a clear error, and the attached process still writes exactly one export to stdout and exits 0.
 
 ### Export
 
@@ -77,11 +77,11 @@ Which phases cover which requirements. Filled by the roadmap.
 | AGENT-11 | Phase 27 | Complete |
 | AGENT-12 | Phase 27 | Complete |
 | PROTO-01 | Phase 27 | Complete |
-| PROTO-02 | Phase 28 | Pending |
-| PROTO-03 | Phase 28 | Pending |
-| PROTO-04 | Phase 28 | Pending |
-| PROTO-05 | Phase 28 | Pending |
-| PROTO-06 | Phase 28 | Pending |
+| PROTO-02 | Phase 28 | Complete |
+| PROTO-03 | Phase 28 | Complete |
+| PROTO-04 | Phase 28 | Complete |
+| PROTO-05 | Phase 28 | Complete |
+| PROTO-06 | Phase 28 | Complete |
 | THREAD-10 | Phase 29 | Pending |
 | THREAD-11 | Phase 29 | Pending |
 | THREAD-12 | Phase 29 | Pending |
