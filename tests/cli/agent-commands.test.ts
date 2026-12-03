@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,8 +8,13 @@ import type { AgentConversationClient } from '../../src/cli/agent-conversation-c
 import type { SessionApp } from '../../src/server/app.js';
 import { createSessionApp } from '../../src/server/app.js';
 import type { ResolveConversationSessionResult } from '../../src/cli/session-discovery.js';
-import { runWaitCommand, type RunWaitCommandDependencies } from '../../src/cli/agent-commands.js';
-import type { AgentWaitResponse } from '../../src/contracts/api.js';
+import {
+  runReplyCommand,
+  runWaitCommand,
+  type RunReplyCommandDependencies,
+  type RunWaitCommandDependencies,
+} from '../../src/cli/agent-commands.js';
+import type { AgentReplyResult, AgentWaitResponse } from '../../src/contracts/api.js';
 
 const browserToken = 'b'.repeat(43);
 const agentToken = 'a'.repeat(43);
@@ -102,6 +107,18 @@ async function addComment(app: SessionApp, port: number, host: string): Promise<
   void port;
 }
 
+async function addCommentReturningId(app: SessionApp, host: string): Promise<string> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/draft/mutations',
+    headers: { host, origin: `http://${host}`, authorization: `Bearer ${browserToken}` },
+    payload: { type: 'addComment', expectedRevision: 0, fileId, side: 'head', line: 1, body: 'A developer comment.' },
+  });
+  expect(response.statusCode).toBe(201);
+  const parsed = response.json() as { draft: { comments: Array<{ id: string }> } };
+  return parsed.draft.comments.at(-1)!.id;
+}
+
 type Captured = {
   readonly chunks: Uint8Array[];
   readonly diagnostics: string[];
@@ -124,7 +141,48 @@ function dependenciesFor(captured: Captured, extra: RunWaitCommandDependencies =
 }
 
 function stubClient(wait: AgentConversationClient['wait']): AgentConversationClient {
-  return { wait, close: () => undefined };
+  return { wait, reply: async () => { throw new Error('reply not stubbed'); }, close: () => undefined };
+}
+
+function replyDependenciesFor(captured: Captured, extra: RunReplyCommandDependencies = {}): RunReplyCommandDependencies {
+  return {
+    output: (message) => captured.diagnostics.push(message),
+    stdout: async (bytes) => {
+      captured.chunks.push(bytes);
+    },
+    setExitStatus: (status) => captured.exitStatuses.push(status),
+    ...extra,
+  };
+}
+
+function stubReplyClient(reply: AgentConversationClient['reply']): AgentConversationClient {
+  return {
+    wait: async () => { throw new Error('wait not stubbed'); },
+    reply,
+    close: () => undefined,
+  };
+}
+
+function sampleThreadState(commentId: string) {
+  return {
+    commentId,
+    state: 'open' as const,
+    body: 'Original comment.',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    path: 'src/file.ts',
+    side: 'head' as const,
+    line: 1,
+    replies: [],
+  };
+}
+
+async function* asyncBody(text: string): AsyncIterable<Uint8Array> {
+  yield new TextEncoder().encode(text);
+}
+
+async function* asyncBytes(bytes: Uint8Array): AsyncIterable<Uint8Array> {
+  yield bytes;
 }
 
 afterEach(async () => {
@@ -245,5 +303,176 @@ describe('runWaitCommand', () => {
 
     expect(sawAfterKey).toBe(false);
     expect(captured.exitStatuses).toEqual([0]);
+  });
+});
+
+describe('runReplyCommand', () => {
+  test('against a real listening session, reads the body from stdin and writes exactly one JSON object carrying the accepted reply, exiting 0 with the token in neither stream', async () => {
+    const { app, port } = await listeningApp();
+    const host = `127.0.0.1:${port}`;
+    const commentId = await addCommentReturningId(app, host);
+    const captured = capture();
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: commentId },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(port, agentToken),
+        stdin: asyncBody('An agent answer.'),
+      }),
+    );
+
+    expect(captured.exitStatuses).toEqual([0]);
+    expect(captured.chunks).toHaveLength(1);
+    const text = Buffer.from(captured.chunks[0]!).toString('utf8');
+    expect(text.endsWith('\n')).toBe(true);
+    const body = JSON.parse(text) as AgentReplyResult;
+    expect(body.status).toBe('accepted');
+    if (body.status === 'accepted') {
+      expect(body.threadState.replies.at(-1)?.author).toBe('agent');
+    }
+    expect(text.includes(agentToken)).toBe(false);
+    expect(captured.diagnostics.some((line) => line.includes(agentToken))).toBe(false);
+  });
+
+  test('with --body-file, the body is read from the file and standard input is never touched', async () => {
+    const captured = capture();
+    const file = join(await root(), 'reply-body.txt');
+    await writeFile(file, 'From a file.', 'utf8');
+    let seenBody: string | undefined;
+    const client = stubReplyClient(async (input) => {
+      seenBody = input.body;
+      return { status: 'accepted', replyId: input.replyId, threadState: sampleThreadState(input.commentId) };
+    });
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}`, bodyFile: file },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(1, agentToken),
+        client,
+        stdin: asyncBody('This must never be read.'),
+      }),
+    );
+
+    expect(seenBody).toBe('From a file.');
+    expect(captured.exitStatuses).toEqual([0]);
+  });
+
+  test('a body exceeding the comment-body bound is rejected locally with exit 2 and nothing on stdout, before any session resolution', async () => {
+    const captured = capture();
+    const resolveSession = vi.fn();
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, { resolveSession, stdin: asyncBody('a'.repeat(100_001)) }),
+    );
+
+    expect(resolveSession).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('invalid UTF-8 in the body is rejected with exit 2 and nothing on stdout, before any session resolution', async () => {
+    const captured = capture();
+    const resolveSession = vi.fn();
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, { resolveSession, stdin: asyncBytes(Uint8Array.from([0xc3, 0x28])) }),
+    );
+
+    expect(resolveSession).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('a whitespace-only body is rejected locally with exit 2 and nothing on stdout', async () => {
+    const captured = capture();
+    const resolveSession = vi.fn();
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, { resolveSession, stdin: asyncBody('   \n\t  ') }),
+    );
+
+    expect(resolveSession).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('a transport failure retries with the exact same minted reply id, and the retry succeeds', async () => {
+    const captured = capture();
+    const seenIds: string[] = [];
+    let callCount = 0;
+    const client = stubReplyClient(async (input) => {
+      seenIds.push(input.replyId);
+      callCount += 1;
+      if (callCount === 1) throw new Error('transport failure');
+      return { status: 'accepted', replyId: input.replyId, threadState: sampleThreadState(input.commentId) };
+    });
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(1, agentToken),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(seenIds).toHaveLength(2);
+    expect(seenIds[0]).toBe(seenIds[1]);
+    expect(captured.exitStatuses).toEqual([0]);
+  });
+
+  test('a reply naming an unknown thread exits 2 with empty stdout and a stderr diagnostic', async () => {
+    const captured = capture();
+    const client = stubReplyClient(async () => ({ status: 'invalidTarget' }));
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(1, agentToken),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+    expect(captured.diagnostics.length).toBeGreaterThan(0);
+  });
+
+  test('a reply after the session has ended writes one JSON object and exits 3', async () => {
+    const captured = capture();
+    const client = stubReplyClient(async () => ({ status: 'ended' }));
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(1, agentToken),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(captured.exitStatuses).toEqual([3]);
+    expect(captured.chunks).toHaveLength(1);
+  });
+
+  test('a conflict-exhausted failure exits 1', async () => {
+    const captured = capture();
+    const client = stubReplyClient(async () => ({ status: 'conflictExhausted' }));
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => resolvedFor(1, agentToken),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(captured.exitStatuses).toEqual([1]);
+    expect(captured.chunks).toHaveLength(0);
   });
 });

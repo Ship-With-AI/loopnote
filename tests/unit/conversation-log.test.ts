@@ -43,6 +43,17 @@ function thread(id: string, overrides: Partial<ConversationThread> = {}): Conver
 
 function coordinator(threadsById: ReadonlyMap<string, ConversationThread>, isTerminal: () => boolean = () => false) {
   return createConversationCoordinator({
+    // This file exercises `wait`/`recordAccepted`/`recordReset` only; `reply` (which is the
+    // sole consumer of `draftStore`) is covered end to end in `tests/api/agent-reply.test.ts`
+    // against a real store. A stub satisfying the type is enough here.
+    draftStore: {
+      canonicalPath: '/dev/null',
+      load: async () => draft(0),
+      loadState: async () => ({ kind: 'missing' as const, path: '/dev/null' }),
+      mutate: async () => { throw new Error('draftStore.mutate is not exercised by this test file'); },
+      settle: async () => { throw new Error('draftStore.settle is not exercised by this test file'); },
+      recover: async () => { throw new Error('draftStore.recover is not exercised by this test file'); },
+    },
     hydrateThreads: async (ids) =>
       new Map(ids.flatMap((id) => (threadsById.has(id) ? [[id, threadsById.get(id)!] as const] : []))),
     isTerminal,

@@ -1,12 +1,22 @@
-import { AgentWaitResponseSchema, type AgentWaitResponse } from '../contracts/api.js';
+import {
+  AgentReplyResultSchema,
+  AgentWaitResponseSchema,
+  type AgentReplyResult,
+  type AgentWaitResponse,
+} from '../contracts/api.js';
 
 // A dead server must never hang the caller past its own requested bound: the client aborts its
 // own request `SLACK_MS` after the timeout it asked the route for, on top of whatever the route
 // itself enforces (28-RESEARCH.md Pattern 7, Pitfall 2).
 const SLACK_MS = 5_000;
 
+// A reply is never held open like a wait: this is simply a generous bound so a dead server
+// cannot hang the CLI command past the SLACK_MS added on top of it.
+const REPLY_TIMEOUT_MS = 30_000;
+
 export type AgentConversationClient = Readonly<{
   wait(input: Readonly<{ readonly after?: string; readonly timeoutSeconds: number }>): Promise<AgentWaitResponse>;
+  reply(input: Readonly<{ readonly commentId: string; readonly replyId: string; readonly body: string }>): Promise<AgentReplyResult>;
   close(): void;
 }>;
 
@@ -47,6 +57,27 @@ export function createAgentConversationClient(
         });
         const body: unknown = await response.json();
         return AgentWaitResponseSchema.parse(body);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async reply(input) {
+      const url = new URL('/api/agent/reply', origin);
+      const requestController = new AbortController();
+      const timer = setTimeout(() => requestController.abort(), REPLY_TIMEOUT_MS + slackMs);
+      try {
+        const signal = AbortSignal.any([lifetimeController.signal, requestController.signal]);
+        const response = await fetcher(url, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${descriptor.agentToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(input),
+          signal,
+        });
+        const body: unknown = await response.json();
+        return AgentReplyResultSchema.parse(body);
       } finally {
         clearTimeout(timer);
       }

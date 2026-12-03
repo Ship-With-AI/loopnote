@@ -88,7 +88,7 @@ import {
   removeSessionDescriptor as removeSessionDescriptorFile,
   type SessionDescriptor,
 } from '../server/session-descriptor.js';
-import { runWaitCommand } from './agent-commands.js';
+import { runReplyCommand, runWaitCommand } from './agent-commands.js';
 import { writeStdout } from './stdout-writer.js';
 
 const expectedPackageName = RENAME_MAP.npmPackage;
@@ -1626,6 +1626,15 @@ export async function run(
     .option('--timeout <seconds>', 'Seconds to hold the request open, 1-600 (default: 90)')
     .action(async (cliOptions: { readonly session?: string; readonly after?: string; readonly timeout?: string }) => {
       await runWaitCommand({ cwd: process.cwd(), ...cliOptions });
+    });
+
+  program
+    .command('reply <thread>')
+    .description('Post the agent\'s answer to a conversation thread in a live attached review session')
+    .option('--session <id>', 'Session id to reply against (default: the only live session)')
+    .option('--body-file <path>', 'Read the reply body from this file instead of standard input')
+    .action(async (thread: string, cliOptions: { readonly session?: string; readonly bodyFile?: string }) => {
+      await runReplyCommand({ cwd: process.cwd(), thread, ...cliOptions });
     });
 
   await program.parseAsync(process.argv);
