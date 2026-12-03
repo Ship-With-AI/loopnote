@@ -152,3 +152,23 @@ observe(draft) {
 _Reviewed: 2026-12-03T00:00:00Z_
 _Reviewer: the agent (gsd-code-reviewer)_
 _Depth: standard_
+
+## Re-review
+
+**Re-reviewed:** 2026-12-03 (fixes: `0836c446`, `0d196fbe`, `ff60a0b2`, `61faa9cf`; record: `17685085` / `29-REVIEW-FIX.md`)
+
+Re-read all four fix diffs against the source (not just `29-REVIEW-FIX.md`'s claims) and traced the three specific regression risks named for this pass.
+
+**(a) CR-01 — can a legitimate backward revision now get ignored forever?** No. `observe()`'s new guard (`review-draft-state.ts:293-298`, `draft.revision <= canonical.revision`) only ever runs against the *current* `reviewState` instance, and every path that legitimately resets or jumps the revision either replaces that instance outright or only ever moves it forward:
+- `/api/draft/recover` → `acceptRecoveredDraft()` → `initializeReviewDraft()` builds a **new** `createReviewDraftState()` at the recovered revision; the discarded instance's `observe` closure is never consulted again. This path is also only reachable when the draft load at mount was `malformed`/`schemaInvalid`/`newerUnsupported`, i.e. exactly the branch where `conversationPolling.start()` was never called — so there is no window where this reset races a live poll against the same instance.
+- `reloadLatestReview()` (post-conflict) and `mutateReview`'s `accept()`/`conflict()` paths all still write `canonical` unconditionally, bypassing `observe()` entirely — never blocked by the new check.
+- `performRefresh()` (worktree refresh, uncommitted sessions) and `acceptUncommittedRecovery()` both apply their post-refresh draft straight to `workspace.replaceComments(...)`, never through `reviewState`/`draftRevision` — pre-existing behavior, unrelated to this fix, and it only leaves the client-side revision *stale-low*, never ahead of the server, so a later real poll merges forward normally.
+No path feeds a lower revision into a *live, still-polling* `reviewState` instance. Confirmed the new unit test's "fresh state after recovery" case and traced `acceptRecoveredDraft`/`performRefresh` myself rather than taking the fix record's claim at face value.
+
+**(b) WR-02 — can pruning `intersectingCommentIds` mark a visible thread unseen or suppress unread clearing?** No. `syncObservedCommentThreads()` prunes a comment id only when its exact DOM node (object identity, from the live `querySelectorAll` result) is gone — and traced `DiffWorkspace.vue`'s `renderThreads()`: for `diff.toKeep` (a thread whose id is unchanged, which includes every reply arriving into an already-rendered thread), it calls `render(h(CommentThread, …), node)` against the **same** retained `node`, never recreating it. The root `<article class="comment-thread" :data-comment-id>` is also never behind a `v-if` — only its inner body is — so collapse/expand doesn't touch it either. A node is only removed+recreated when a thread genuinely leaves the current file's comment list (file switch, delete, create), which is exactly when D-08 wants "currently viewed" to change. So a thread that stays genuinely on screen is never transiently unobserved, and its unread-clearing is never suppressed.
+
+**(c) WR-01 — is the ticker released on every path?** Yes, in both consumers (`App.vue`, `CommentsTab.vue`): the `watch(flag, …, { immediate: true })` releases whenever the flag is false (including the initial call, before `session.value` resolves, when the ref is still unacquired — `?.release()` on `undefined` is a no-op), acquires exactly once when it turns true, and `onBeforeUnmount` calls `.release()` again — safe because the underlying `release()` is idempotent (`released` flag, `useRelativeTimeTicker.ts:38-42`). `ThreadMessages.vue` was correctly left on its original unconditional-acquire pattern because its mount condition (`showsMessageList`, now `conversation === true` unconditionally per WR-03) already scopes it to conversation sessions only.
+
+No new findings. All three fixes hold under the named regression scenarios; the other two commits (`0d196fbe` WR-03, `0836c446` UI notice markup) were read in full and introduce no issues of their own — `0d196fbe` is a single-line gate removal with matching test coverage for both the conversation and non-conversation cases, and `0836c446`'s markup change leaves `role="alert"` and the surrounding `aria-describedby` wiring untouched.
+
+**Status: clean.**
