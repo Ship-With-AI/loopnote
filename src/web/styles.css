@@ -1164,6 +1164,10 @@ input:-webkit-autofill:focus {
   white-space: nowrap;
 }
 
+.cbadge--unread {
+  font-weight: var(--font-weight-semibold);
+}
+
 .name-tone--deleted {
   color: var(--status-deleted-foreground);
   text-decoration: line-through;

@@ -72,6 +72,7 @@ import { projectOrphanedCommentGroup } from './model/orphaned-comments.js';
 import { flattenThreadOrder, nextThread, previousThread } from './model/thread-order.js';
 import { resolvePathToFileId } from './model/refresh-resolution.js';
 import { useConversationPolling } from './composables/useConversationPolling.js';
+import { applyUnreadTick } from './model/unread-threads.js';
 import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
@@ -356,6 +357,85 @@ const pendingUndos = ref<readonly { commentId: string }[]>([]);
 const pendingDeletes = new Map<string, { readonly timeoutId: ReturnType<typeof setTimeout> }>();
 const conversationUnavailable = ref(false);
 const undoRaceNoticeCommentIds = shallowRef(new Set<string>());
+const unreadThreadIds = shallowRef<ReadonlySet<string>>(new Set());
+const intersectingCommentIds = shallowRef<ReadonlySet<string>>(new Set());
+let commentIntersectionObserver: IntersectionObserver | undefined;
+let commentMutationObserver: MutationObserver | undefined;
+
+// D-08: a thread counts as "currently viewed" only once it is both expanded
+// and intersecting the viewport (IntersectionObserver, 29-RESEARCH.md Don't
+// Hand-Roll) — collapsed-but-visible and expanded-but-off-screen both leave
+// an arriving reply unread.
+const viewedCommentIds = computed<ReadonlySet<string>>(() => {
+  const viewed = new Set<string>();
+  for (const id of intersectingCommentIds.value) {
+    const comment = workspaceComments.value.find((candidate) => candidate.id === id);
+    const collapsed = collapsedByCommentId.value.get(id) ?? comment?.state === 'resolved';
+    if (!collapsed) viewed.add(id);
+  }
+  return viewed;
+});
+
+// Pitfall 8: unread counts independently of openCommentCounts — an unread
+// reply in a *resolved* thread must still badge even though it contributes
+// nothing to the open-comment map.
+const unreadCountsByFileId = computed<ReadonlyMap<string, number>>(() => {
+  const counts = new Map<string, number>();
+  for (const comment of workspaceComments.value) {
+    if (comment.fileId === null || !unreadThreadIds.value.has(comment.id)) continue;
+    counts.set(comment.fileId, (counts.get(comment.fileId) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function syncObservedCommentThreads(): void {
+  if (commentIntersectionObserver === undefined) return;
+  for (const node of document.querySelectorAll<HTMLElement>('.comment-thread[data-comment-id]')) {
+    commentIntersectionObserver.observe(node);
+  }
+}
+
+function startCommentVisibilityTracking(): void {
+  if (!conversationEnabled.value) return; // D-11
+  commentIntersectionObserver = new IntersectionObserver((entries) => {
+    const next = new Set(intersectingCommentIds.value);
+    let changed = false;
+    for (const entry of entries) {
+      const id = (entry.target as HTMLElement).dataset.commentId;
+      if (id === undefined) continue;
+      if (entry.isIntersecting) {
+        if (!next.has(id)) { next.add(id); changed = true; }
+      } else if (next.delete(id)) {
+        changed = true;
+      }
+    }
+    if (changed) intersectingCommentIds.value = next;
+  });
+  commentMutationObserver = new MutationObserver(syncObservedCommentThreads);
+  commentMutationObserver.observe(document.body, { childList: true, subtree: true });
+  syncObservedCommentThreads();
+}
+
+function stopCommentVisibilityTracking(): void {
+  commentIntersectionObserver?.disconnect();
+  commentMutationObserver?.disconnect();
+  commentIntersectionObserver = undefined;
+  commentMutationObserver = undefined;
+}
+
+// D-08: clears a thread's unread mark the moment it becomes viewed — there
+// is no "mark all read" control; clearing is always per thread.
+watch(viewedCommentIds, (viewed) => {
+  if (unreadThreadIds.value.size === 0) return;
+  let next: Set<string> | undefined;
+  for (const id of viewed) {
+    if (unreadThreadIds.value.has(id)) {
+      next ??= new Set(unreadThreadIds.value);
+      next.delete(id);
+    }
+  }
+  if (next !== undefined) unreadThreadIds.value = next;
+});
 
 const liveWorkspaceComments = computed(() =>
   workspaceComments.value.filter((comment) => !locallyHiddenCommentIds.value.has(comment.id)),
@@ -742,7 +822,9 @@ async function conversationPollTick(
   const loaded = await sessionClient.getDraft();
   if (loaded.kind !== 'current') return;
 
-  const merged = reviewState.observe(projectCanonicalDraft(loaded.draft));
+  const previousComments = reviewDraft.value?.canonical.comments ?? [];
+  const projected = projectCanonicalDraft(loaded.draft);
+  const merged = reviewState.observe(projected);
   if (!merged) return;
 
   refreshReviewSnapshot();
@@ -750,6 +832,12 @@ async function conversationPollTick(
   const transition = workspace.replaceComments(reconciledWorkspaceComments(loaded.draft));
   workspaceState.value = transition.state;
   runCommands(transition.commands);
+
+  // THREAD-14/D-08: one tick decision, one announcement (Pattern 9) — never
+  // a second live region, never a toast.
+  const unreadTick = applyUnreadTick(previousComments, projected.comments, viewedCommentIds.value, unreadThreadIds.value);
+  unreadThreadIds.value = unreadTick.unread;
+  if (unreadTick.announcement !== undefined) announce(unreadTick.announcement);
 }
 
 async function revealDraftFile(): Promise<DraftRevealResult> {
@@ -1701,6 +1789,7 @@ onMounted(async () => {
         loadedDraft.kind === 'current' ? reconcileDraftComments(draft.comments, loaded.files) : [],
       );
       conversationPolling.start();
+      startCommentVisibilityTracking();
     void refreshIgnoreStatus().catch(() => undefined);
       announce(isExactPatchSession.value
         ? draft.comments.length > 0
@@ -1733,6 +1822,7 @@ onBeforeUnmount(() => {
   stopWorktreeIndicator();
   stopSupportStatus();
   conversationPolling.stop();
+  stopCommentVisibilityTracking();
 });
 </script>
 
@@ -2011,6 +2101,7 @@ onBeforeUnmount(() => {
       :files="session.files"
       :recently-changed-paths="recentlyChangedPaths"
       :open-comment-counts="openCommentCounts"
+      :unread-counts="unreadCountsByFileId"
       :line-counts="panelState.treeLineCounts.value"
       :comment-badges-enabled="panelState.treeCommentBadges.value"
       :view-mode="panelState.treeViewMode.value"

@@ -21,6 +21,7 @@ const props = withDefaults(
     initialSelectedFileId?: string;
     recentlyChangedPaths?: ReadonlySet<string>;
     openCommentCounts?: ReadonlyMap<string, number>;
+    unreadCounts?: ReadonlyMap<string, number>;
     lineCounts?: 'always' | 'hover' | 'never';
     commentBadgesEnabled?: boolean;
     viewMode?: 'tree' | 'list';
@@ -505,6 +506,7 @@ watch(
             :selected-file-id="model.selectedFileId"
             :recently-changed-paths="recentlyChangedPaths"
             :open-comment-counts="openCommentCounts"
+            :unread-counts="unreadCounts"
             :line-counts="lineCounts"
             :comment-badges-enabled="commentBadgesEnabled"
             :query="filterOpen ? query : undefined"
@@ -520,6 +522,7 @@ watch(
             :selected="model.selectedFileId === node.fileId"
             :recently-changed="isRecentlyChanged(node)"
             :open-comment-count="openCommentCounts?.get(node.fileId) ?? 0"
+            :unread-count="unreadCounts?.get(node.fileId) ?? 0"
             :line-counts="lineCounts"
             :comment-badges-enabled="commentBadgesEnabled"
             :query="filterOpen ? query : undefined"
@@ -548,6 +551,7 @@ watch(
           :selected="model.selectedFileId === row.fileId"
           :recently-changed="isRecentlyChanged(row)"
           :open-comment-count="openCommentCounts?.get(row.fileId) ?? 0"
+          :unread-count="unreadCounts?.get(row.fileId) ?? 0"
           :line-counts="lineCounts"
           :comment-badges-enabled="commentBadgesEnabled"
           :query="filterOpen ? query : undefined"

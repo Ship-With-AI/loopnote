@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 
 import type { FileTreeLeaf } from '../../domain/file-tree.js';
-import { fileTypeMarkFor } from '../model/file-tree.js';
+import { commentBadgeAccessibleName, fileTypeMarkFor } from '../model/file-tree.js';
 import PathDisplay from './PathDisplay.vue';
 import StatusBadge from './StatusBadge.vue';
 import UiIcon from './ui/UiIcon.vue';
@@ -16,6 +16,7 @@ const props = withDefaults(
     recentlyChanged?: boolean;
     mode?: 'tree' | 'list';
     openCommentCount?: number;
+    unreadCount?: number;
     commentBadgesEnabled?: boolean;
     lineCounts?: 'always' | 'hover' | 'never';
     query?: string;
@@ -23,6 +24,7 @@ const props = withDefaults(
   {
     mode: 'tree',
     openCommentCount: 0,
+    unreadCount: 0,
     commentBadgesEnabled: true,
     lineCounts: 'hover',
   },
@@ -78,11 +80,15 @@ const nameTone = computed((): 'muted' | 'deleted' | 'modified' | 'added' | 'prim
   }
 });
 
+// Pitfall 8: an unread agent reply in a resolved thread leaves
+// `openCommentCount` at zero, so the badge must render on `unreadCount` too
+// — independently of the open count, never a filter of it.
+const isUnread = computed(() => props.unreadCount > 0);
 const showCommentBadge = computed(
-  () => props.commentBadgesEnabled && props.openCommentCount > 0,
+  () => props.commentBadgesEnabled && (props.openCommentCount > 0 || isUnread.value),
 );
-const commentBadgeLabel = computed(
-  () => `${props.openCommentCount} open comment${props.openCommentCount === 1 ? '' : 's'}`,
+const commentBadgeLabel = computed(() =>
+  commentBadgeAccessibleName(props.openCommentCount, props.unreadCount),
 );
 </script>
 
@@ -108,7 +114,8 @@ const commentBadgeLabel = computed(
     >
       <span class="ft" aria-hidden="true" :style="{ color: `var(${fileTypeMark.tone})` }">{{ fileTypeMark.text }}</span>
       <PathDisplay :file="leaf.file" :basename="mode !== 'list'" :name-first="mode === 'list'" :query="query" :class="`name-tone--${nameTone}`" />
-      <span v-if="showCommentBadge" class="cbadge" :aria-label="commentBadgeLabel">
+      <span v-if="showCommentBadge" class="cbadge" :class="{ 'cbadge--unread': isUnread }" :aria-label="commentBadgeLabel">
+        <span v-if="isUnread" aria-hidden="true">•</span>
         <UiIcon name="comment" />
         <span aria-hidden="true">{{ openCommentCount }}</span>
       </span>

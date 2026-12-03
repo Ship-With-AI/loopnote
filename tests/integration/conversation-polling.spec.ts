@@ -94,6 +94,7 @@ type FixtureComment = {
   line: number;
   createdAt: string;
   updatedAt: string;
+  resolvedAt?: string;
   replies?: FixtureReply[];
 };
 
@@ -106,6 +107,13 @@ const SCROLL_ID = 'comment_00000000-e89b-12d3-a456-426614175004';
 const COLLAPSE_ID = 'comment_00000000-e89b-12d3-a456-426614175005';
 const PENDING_ID = 'comment_00000000-e89b-12d3-a456-426614175006';
 const SILENT_ID = 'comment_00000000-e89b-12d3-a456-426614175007';
+const BADGE_ID = 'comment_00000000-e89b-12d3-a456-426614175008';
+const RESOLVED_BADGE_ID = 'comment_00000000-e89b-12d3-a456-426614175009';
+const CLEAR_ID = 'comment_00000000-e89b-12d3-a456-426614175010';
+const ANNOUNCE_A_ID = 'comment_00000000-e89b-12d3-a456-426614175011';
+const ANNOUNCE_B_ID = 'comment_00000000-e89b-12d3-a456-426614175012';
+const NOTOAST_ID = 'comment_00000000-e89b-12d3-a456-426614175013';
+const NONCONV_BADGE_ID = 'comment_00000000-e89b-12d3-a456-426614175014';
 
 function replyId(n: number): string {
   return `reply_00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -166,9 +174,8 @@ function anchorFor(comment: FixtureComment) {
 }
 
 function toDraftViewComment(comment: FixtureComment) {
-  return {
+  const shared = {
     id: comment.id,
-    state: 'open' as const,
     body: comment.body,
     anchor: anchorFor(comment),
     createdAt: comment.createdAt,
@@ -176,18 +183,23 @@ function toDraftViewComment(comment: FixtureComment) {
     ...(comment.replies === undefined ? {} : { replies: comment.replies }),
     verification: { state: 'verified' as const, reason: 'exact-match' as const },
   };
+  return comment.state === 'resolved'
+    ? { ...shared, state: 'resolved' as const, resolvedAt: comment.resolvedAt ?? comment.updatedAt }
+    : { ...shared, state: 'open' as const };
 }
 
 function toReviewDraftV1Comment(comment: FixtureComment) {
-  return {
+  const shared = {
     id: comment.id,
-    state: 'open' as const,
     body: comment.body,
     anchor: anchorFor(comment),
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
     ...(comment.replies === undefined ? {} : { replies: comment.replies }),
   };
+  return comment.state === 'resolved'
+    ? { ...shared, state: 'resolved' as const, resolvedAt: comment.resolvedAt ?? comment.updatedAt }
+    : { ...shared, state: 'open' as const };
 }
 
 function draftView() {
@@ -523,4 +535,88 @@ test('closing the review page stops the poll — the server receives no further 
   await settle(4_500);
   expect(probeRequestCount).toBe(probeAtClose);
   void context;
+});
+
+function fileRowBadge(page: Page) {
+  return page.locator('#changed-files .cbadge');
+}
+
+function liveRegion(page: Page) {
+  return page.locator('.visually-hidden[aria-live="polite"] span');
+}
+
+test('an unread badge appears on the file-tree row when an agent reply lands in a thread that is not being viewed', async ({ page }) => {
+  comments = [makeComment(BADGE_ID, { line: 1 })];
+  await openReview(page);
+  await cardFor(page, BADGE_ID).locator('.thread-header').click();
+
+  addAgentReply(BADGE_ID);
+  await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 unread reply', { timeout: 6_000 });
+  await expect(fileRowBadge(page)).toHaveClass(/cbadge--unread/);
+});
+
+test('the unread badge appears even when the thread is resolved and has no open comments (Pitfall 8)', async ({ page }) => {
+  comments = [makeComment(RESOLVED_BADGE_ID, { line: 1, state: 'resolved', resolvedAt: commentCreatedAt })];
+  await openReview(page);
+
+  addAgentReply(RESOLVED_BADGE_ID);
+  await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 unread reply', { timeout: 6_000 });
+  await expect(fileRowBadge(page)).toHaveClass(/cbadge--unread/);
+});
+
+test('opening the thread clears its unread mark and reverts the badge in the same tick', async ({ page }) => {
+  comments = [makeComment(CLEAR_ID, { line: 1 })];
+  await openReview(page);
+  const card = cardFor(page, CLEAR_ID);
+  await card.locator('.thread-header').click();
+
+  addAgentReply(CLEAR_ID);
+  await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 unread reply', { timeout: 6_000 });
+
+  await card.locator('.thread-header').click();
+  await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 open comment');
+  await expect(fileRowBadge(page)).not.toHaveClass(/cbadge--unread/);
+});
+
+test('exactly one polite announcement is spoken for a single newly-unread thread', async ({ page }) => {
+  comments = [makeComment(ANNOUNCE_A_ID, { line: 1 })];
+  await openReview(page);
+  await cardFor(page, ANNOUNCE_A_ID).locator('.thread-header').click();
+
+  addAgentReply(ANNOUNCE_A_ID);
+  await expect(liveRegion(page)).toHaveText('Agent replied in Head L1.', { timeout: 6_000 });
+});
+
+test('the counted announcement form is spoken when two or more threads become unread in one tick', async ({ page }) => {
+  comments = [makeComment(ANNOUNCE_A_ID, { line: 1 }), makeComment(ANNOUNCE_B_ID, { line: 2 })];
+  await openReview(page);
+  await cardFor(page, ANNOUNCE_A_ID).locator('.thread-header').click();
+  await cardFor(page, ANNOUNCE_B_ID).locator('.thread-header').click();
+
+  addAgentReply(ANNOUNCE_A_ID);
+  addAgentReply(ANNOUNCE_B_ID);
+  await expect(liveRegion(page)).toHaveText('Agent replied in 2 threads.', { timeout: 6_000 });
+});
+
+test('no toast appears when a reply arrives in a thread that is not being viewed', async ({ page }) => {
+  comments = [makeComment(NOTOAST_ID, { line: 1 })];
+  await openReview(page);
+  await cardFor(page, NOTOAST_ID).locator('.thread-header').click();
+
+  addAgentReply(NOTOAST_ID);
+  await expect(fileRowBadge(page)).toHaveClass(/cbadge--unread/, { timeout: 6_000 });
+  await expect(page.locator('.undo-toast')).toHaveCount(0);
+});
+
+test('a non-conversation session\'s badge markup is unchanged — no unread prop, class or glyph', async ({ page }) => {
+  conversationCapable = false;
+  comments = [makeComment(NONCONV_BADGE_ID, {
+    line: 1,
+    replies: [{ id: replyId(1), author: 'agent', body: 'Already here before load.', createdAt: commentCreatedAt }],
+  })];
+  await openReview(page);
+
+  await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 open comment');
+  await expect(fileRowBadge(page)).not.toHaveClass(/cbadge--unread/);
+  await expect(fileRowBadge(page).locator('span[aria-hidden="true"]')).toHaveCount(1);
 });

@@ -18,6 +18,7 @@ const props = withDefaults(
     selectedFileId: string | null;
     recentlyChangedPaths?: ReadonlySet<string>;
     openCommentCounts?: ReadonlyMap<string, number>;
+    unreadCounts?: ReadonlyMap<string, number>;
     lineCounts?: 'always' | 'hover' | 'never';
     commentBadgesEnabled?: boolean;
     query?: string;
@@ -106,6 +107,7 @@ const collapsedBulletTone = computed(() => {
           :selected-file-id="selectedFileId"
           :recently-changed-paths="recentlyChangedPaths"
           :open-comment-counts="openCommentCounts"
+          :unread-counts="unreadCounts"
           :line-counts="lineCounts"
           :comment-badges-enabled="commentBadgesEnabled"
           :query="query"
@@ -122,6 +124,7 @@ const collapsedBulletTone = computed(() => {
           :selected="selectedFileId === child.fileId"
           :recently-changed="isRecentlyChanged(child)"
           :open-comment-count="openCommentCounts?.get(child.fileId) ?? 0"
+          :unread-count="unreadCounts?.get(child.fileId) ?? 0"
           :line-counts="lineCounts"
           :comment-badges-enabled="commentBadgesEnabled"
           :query="query"

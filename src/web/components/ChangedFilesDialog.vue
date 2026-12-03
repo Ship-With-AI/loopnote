@@ -14,6 +14,7 @@ const props = withDefaults(
     readonly recentlyChangedPaths?: ReadonlySet<string>;
     readonly restoreFocus?: boolean;
     readonly openCommentCounts?: ReadonlyMap<string, number>;
+    readonly unreadCounts?: ReadonlyMap<string, number>;
     readonly lineCounts?: 'always' | 'hover' | 'never';
     readonly commentBadgesEnabled?: boolean;
     readonly viewMode?: 'tree' | 'list';
@@ -56,6 +57,7 @@ const emit = defineEmits<{
       :initial-selected-file-id="initialSelectedFileId"
       :recently-changed-paths="recentlyChangedPaths"
       :open-comment-counts="openCommentCounts"
+      :unread-counts="unreadCounts"
       :line-counts="lineCounts"
       :comment-badges-enabled="commentBadgesEnabled"
       :view-mode="viewMode"

@@ -9,6 +9,7 @@ import {
 } from '../../src/domain/file-tree.js';
 import { createExactPath, type ExactPath } from '../../src/domain/path-bytes.js';
 import {
+  commentBadgeAccessibleName,
   createFileTreeModel,
   fileTypeMarkFor,
   highlightMatches,
@@ -948,6 +949,22 @@ describe('fileTypeMarkFor', () => {
       text: '·',
       tone: '--text-muted',
     });
+  });
+});
+
+describe('commentBadgeAccessibleName', () => {
+  it('names the open-comment count while nothing is unread', () => {
+    expect(commentBadgeAccessibleName(3, 0)).toBe('3 open comments');
+    expect(commentBadgeAccessibleName(1, 0)).toBe('1 open comment');
+  });
+
+  it('replaces the name with the unread form while unread, regardless of the open count', () => {
+    expect(commentBadgeAccessibleName(0, 1)).toBe('1 unread reply');
+    expect(commentBadgeAccessibleName(0, 2)).toBe('2 unread replies');
+  });
+
+  it('names the unread reply in a resolved thread whose open count is zero (Pitfall 8)', () => {
+    expect(commentBadgeAccessibleName(0, 1)).toBe('1 unread reply');
   });
 });
 
