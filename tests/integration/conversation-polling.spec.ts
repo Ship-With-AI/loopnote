@@ -27,6 +27,8 @@ let conversationCapable = true;
 let probeFails = false;
 let holdNextMutation = false;
 let pendingMutationRelease: (() => void) | undefined;
+let holdNextDraft = false;
+let pendingDraftRelease: (() => void) | undefined;
 let probeRequestCount = 0;
 let draftRequestCount = 0;
 let mutationRequestCount = 0;
@@ -114,6 +116,7 @@ const ANNOUNCE_A_ID = 'comment_00000000-e89b-12d3-a456-426614175011';
 const ANNOUNCE_B_ID = 'comment_00000000-e89b-12d3-a456-426614175012';
 const NOTOAST_ID = 'comment_00000000-e89b-12d3-a456-426614175013';
 const NONCONV_BADGE_ID = 'comment_00000000-e89b-12d3-a456-426614175014';
+const STALE_DRAFT_ID = 'comment_00000000-e89b-12d3-a456-426614175015';
 
 function replyId(n: number): string {
   return `reply_00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -290,7 +293,17 @@ async function startAppServer(): Promise<string> {
         });
         viteServer.middlewares.use('/api/draft', (_request, response) => {
           draftRequestCount += 1;
-          json(response, draftLoad());
+          // CR-01: the payload is serialized when the read arrives, so a held
+          // response answers with the draft as it looked then — exactly what an
+          // in-flight `GET /api/draft` carries when a reply lands behind it.
+          const payload = draftLoad();
+          const respond = (): void => json(response, payload);
+          if (holdNextDraft) {
+            holdNextDraft = false;
+            pendingDraftRelease = respond;
+            return;
+          }
+          respond();
         });
         viteServer.middlewares.use('/api/files', (request, response) => {
           const matchedFileId = request.url?.match(/^\/(file_[A-Za-z0-9_-]{43})(?:\/content)?$/)?.[1];
@@ -347,6 +360,8 @@ test.afterEach(() => {
   probeFails = false;
   holdNextMutation = false;
   pendingMutationRelease = undefined;
+  holdNextDraft = false;
+  pendingDraftRelease = undefined;
   probeRequestCount = 0;
   draftRequestCount = 0;
   mutationRequestCount = 0;
@@ -421,7 +436,8 @@ test('a tick that arrives while a mutation is pending performs no merge; the pen
   const probeBeforeMerge = probeRequestCount;
   await expect.poll(() => probeRequestCount, { timeout: 5_000 }).toBeGreaterThan(probeBeforeMerge);
   await settle();
-  await expect(cardFor(page, ARRIVAL_ID).locator('.thread-message')).toHaveCount(0);
+  // Still only the original comment's own row — the agent's reply was dropped.
+  await expect(cardFor(page, ARRIVAL_ID).locator('.thread-message')).toHaveCount(1);
 
   pendingMutationRelease?.();
   await expect(textarea).toHaveValue('', { timeout: 5_000 });
@@ -619,4 +635,50 @@ test('a non-conversation session\'s badge markup is unchanged — no unread prop
   await expect(fileRowBadge(page)).toHaveAttribute('aria-label', '1 open comment');
   await expect(fileRowBadge(page)).not.toHaveClass(/cbadge--unread/);
   await expect(fileRowBadge(page).locator('span[aria-hidden="true"]')).toHaveCount(1);
+});
+
+test('a draft read that was already in flight when a reply was accepted never un-sends that reply', async ({ page }) => {
+  comments = [makeComment(STALE_DRAFT_ID, { line: 1 })];
+  await openReview(page);
+  const card = cardFor(page, STALE_DRAFT_ID);
+  await expect(card.locator('.thread-message')).toHaveCount(1);
+
+  // Stage 2 of the next tick is held open, carrying the draft as it looks right
+  // now: the agent's reply, and no developer reply.
+  holdNextDraft = true;
+  addAgentReply(STALE_DRAFT_ID);
+  await expect.poll(() => pendingDraftRelease !== undefined, { timeout: 8_000 }).toBe(true);
+
+  // The developer's own reply is accepted while that read is still open.
+  const textarea = card.locator('textarea[aria-label="Reply to thread"]');
+  await textarea.fill('Developer reply that must survive.');
+  await card.getByRole('button', { name: 'Send reply' }).click();
+  await expect(card.locator('.thread-message')).toHaveCount(3, { timeout: 8_000 });
+
+  // A merge that regresses the canonical draft would drop the reply for up to one
+  // poll interval before the next tick restored it, so the smallest number of
+  // rendered rows is recorded rather than sampled.
+  await page.evaluate((selector) => {
+    const tracked: Window & { __minThreadMessages?: number } = window;
+    const count = (): number => document.querySelectorAll(selector).length;
+    tracked.__minThreadMessages = count();
+    new MutationObserver(() => {
+      tracked.__minThreadMessages = Math.min(tracked.__minThreadMessages ?? count(), count());
+    }).observe(document.body, { childList: true, subtree: true });
+  }, `.comment-thread[data-comment-id="${STALE_DRAFT_ID}"] .thread-message`);
+
+  pendingDraftRelease?.();
+  pendingDraftRelease = undefined;
+
+  // One more agent reply gives the assertion below a deterministic arrival to wait
+  // for, well after the released stale response has been applied or refused.
+  addAgentReply(STALE_DRAFT_ID);
+  await expect(card.locator('.thread-message')).toHaveCount(4, { timeout: 8_000 });
+  await expect(card.locator('.thread-message__body').nth(2)).toContainText('Developer reply that must survive.');
+
+  const minimum = await page.evaluate(() => {
+    const tracked: Window & { __minThreadMessages?: number } = window;
+    return tracked.__minThreadMessages;
+  });
+  expect(minimum).toBe(3);
 });

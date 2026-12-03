@@ -290,9 +290,17 @@ export function createReviewDraftState(initial: ReviewCanonicalDraft): ReviewDra
     groups(inventory) {
       return projectCommentGroups(canonical.comments, inventory);
     },
+    // CR-01: the background poll's `getDraft()` and a `mutate()` sent from the
+    // composer are unsequenced HTTP requests, so a read issued before a reply
+    // was sent can resolve after that reply was accepted. Merging it back would
+    // un-send the developer's own reply until the next tick re-fetched it, so
+    // only a strictly newer revision may replace the canonical draft. A reset
+    // that restarts the revision counter at zero (a draft recovery, D-03) never
+    // arrives here: `/api/draft/recover` is handled by `acceptRecoveredDraft()`,
+    // which builds a fresh state through `createReviewDraftState()`.
     observe(draft) {
       if (pending !== null || latestConflict !== null) return false;
-      if (draft.revision === canonical.revision) return false;
+      if (draft.revision <= canonical.revision) return false;
       canonical = freezeCanonical(draft);
       return true;
     },

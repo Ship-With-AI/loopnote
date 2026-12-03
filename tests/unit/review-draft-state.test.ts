@@ -40,6 +40,31 @@ test('a background merge with a newer revision and no work in flight replaces th
   expect(review.snapshot().canonical.revision).toBe(6);
 });
 
+test('a background merge refuses a revision older than the canonical one, leaving an already-accepted newer draft intact', () => {
+  const review = createReviewDraftState(draft(5));
+  review.accept({ revision: 6, summary: 'Accepted after the poll read was issued', comments: [] });
+
+  // The poll's `getDraft()` was issued before the mutation above and resolves
+  // after it: merging it would un-send the developer's own just-accepted work.
+  expect(review.observe(draft(5))).toBe(false);
+
+  const snapshot = review.snapshot();
+  expect(snapshot.canonical.revision).toBe(6);
+  expect(snapshot.canonical.summary).toBe('Accepted after the poll read was issued');
+});
+
+test('a draft recovery restarts the revision counter at zero through a fresh state, and the next poll merges from there', () => {
+  // `/api/draft/recover` is applied by `acceptRecoveredDraft()` →
+  // `initializeReviewDraft()`, which builds a new state from the recovered
+  // draft — the reset never reaches `observe()`, so the strictly-newer rule
+  // above can never strand a recovered session.
+  const recovered = createReviewDraftState({ revision: 0, summary: 'Recovered', comments: [] });
+  expect(recovered.snapshot().canonical.revision).toBe(0);
+
+  expect(recovered.observe({ revision: 1, summary: 'First save after recovery', comments: [] })).toBe(true);
+  expect(recovered.snapshot().canonical.summary).toBe('First save after recovery');
+});
+
 test('a background merge leaves every comment buffer, the summary buffer and the retained values untouched', () => {
   const review = createReviewDraftState(draft(5));
   review.setSummaryBuffer('Unsaved summary');
