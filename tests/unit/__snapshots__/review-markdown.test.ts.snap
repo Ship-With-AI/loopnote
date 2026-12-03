@@ -1,0 +1,605 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V1 pinned comparison Markdown > v1-markdown 1`] = `
+"# Loopnote Export
+
+## Pinned comparison
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Base commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Head commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Merge base: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Comparison key: \`dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\`
+Base label:
+\`\`\`text
+main
+\`\`\`
+Head label:
+\`\`\`text
+topic
+\`\`\`
+
+## Drift observation
+Observed at: 2026-07-23T08:01:00.000Z
+Acknowledged: no
+Base selector: unchanged; launch \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`; current \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Head selector: unchanged; launch \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`; current \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`head\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`head\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the pinned comparison commit, relevant blob, repository-relative path, base/head side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V2 pinned range Markdown > v2-markdown 1`] = `
+"# Loopnote Export
+
+## Pinned comparison
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Base commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Head commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Merge base: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Comparison key: \`dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\`
+## Review scope
+Base commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Head commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Review key: \`dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\`
+Requested base:
+\`\`\`text
+main
+\`\`\`
+Requested head:
+\`\`\`text
+topic
+\`\`\`
+Ordered Git pathspecs:
+
+Base label:
+\`\`\`text
+main
+\`\`\`
+Head label:
+\`\`\`text
+topic
+\`\`\`
+
+## Drift observation
+Observed at: 2026-07-23T08:01:00.000Z
+Acknowledged: no
+Base selector: unchanged; launch \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`; current \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Head selector: unchanged; launch \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`; current \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`head\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`head\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the pinned comparison commit, relevant blob, repository-relative path, base/head side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V3 pinned exact patch Markdown > v3-markdown 1`] = `
+"# Loopnote Export
+
+## Exact patch
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Patch digest: \`eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\`
+Validation target: \`repository\`
+Review key: \`ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\`
+Anchor sides: \`Preimage\` and \`Postimage\`.
+
+## Frozen patch files
+No changed files were recorded.
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`postimage\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`postimage\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the exact patch digest, frozen snapshot facts, relevant blob, repository-relative path, preimage/postimage side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V4 pinned standalone Markdown > v4-markdown 1`] = `
+"# Loopnote Export
+
+## Standalone files
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Original arguments:
+Argument 1:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Resolved paths: 1
+Snapshot chain: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+Anchor side: \`Head\` (current content).
+
+## Standalone file digests
+File digest (sha256 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee):
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`head\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`head\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the standalone review key, snapshot chain, relevant blob, repository-relative path, head side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V5 pinned uncommitted Markdown > v5-markdown 1`] = `
+"# Loopnote Export
+
+## Uncommitted scope
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Source kind: \`staged\`
+Base commit: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Review key: \`eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\`
+Snapshot chain: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+Anchor side: \`Head\` (current content).
+
+## Working tree drift
+Changed since final snapshot: no
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`head\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`head\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the uncommitted review key, snapshot chain, relevant blob, repository-relative path, head side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;
+
+exports[`rendered Markdown pins (D-01): V1-V6 before any renderer edit > V6 pinned standalone+drift Markdown > v6-markdown 1`] = `
+"# Loopnote Export
+
+## Standalone files
+Accepted draft revision: 4
+Exported at: 2026-07-23T08:02:00.000Z
+Original arguments:
+Argument 1:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Resolved paths: 1
+Snapshot chain: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+Anchor side: \`Head\` (current content).
+
+## Standalone file digests
+File digest (sha256 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee):
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+## Working tree drift
+Changed since final snapshot: yes
+Changed path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+## Summary
+Review summary:
+\`\`\`text
+Pinned review summary
+\`\`\`
+
+## Open actionable requests
+
+### Path
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+
+### comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+Side: \`head\`
+Recorded line: 7 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+6: export function pinned() {
+7: const pinned = true;
+8: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this verified item.
+\`\`\`
+
+## Needs reviewer attention
+
+### comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+Anchor state: \`stale\` (anchor-mismatch)
+Side: \`head\`
+Recorded line: 20 (hint only)
+Blob: \`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\`
+Context hash: \`sha256-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\`
+Repository-relative path:
+\`\`\`text
+src/pinned.ts
+\`\`\`
+Selected text:
+\`\`\`text
+const pinned = true;
+\`\`\`
+Nearby context:
+\`\`\`text
+19: export function pinned() {
+20: const pinned = true;
+21: return pinned;
+\`\`\`
+Review feedback:
+\`\`\`text
+Please address this stale item.
+\`\`\`
+
+Resolved comments: 0. Full history remains in canonical JSON.
+
+## Applying-agent instructions
+Before editing, verify the standalone review key, snapshot chain, relevant blob, repository-relative path, head side, exact selected text, and context hash.
+Line number is a navigation hint, never editing authority.
+Do not guess, fuzzy-match, silently relocate, or apply resolved feedback.
+Do not apply stale, orphaned, missing, or ambiguous anchors.
+Report ambiguous, missing, stale, orphaned, blob, path, side, selected-text, and context-hash mismatches.
+Include the recorded comment ID and identity in every mismatch report.
+"
+`;

@@ -12,7 +12,6 @@ import {
   ConversationMetadataSchema,
   ReviewExportV2Schema,
   ReviewExportV7RangeSchema,
-  type DraftReply,
   type ReviewExportV7Range,
 } from '../../src/contracts/draft.js';
 import { rangeReviewKey } from '../../src/domain/comparison-key.js';
@@ -24,59 +23,26 @@ import {
   canonicalizeReviewExport,
   parseCanonicalReviewExport,
   type AcceptedReviewSnapshotV1,
-  type ConversationDeliveryInput,
 } from '../../src/export/review-export.js';
 import type { GroundedExactPatch, UncommittedScope } from '../../src/contracts/comparison.js';
 import { createExactPatchSessionApp, createUncommittedSessionApp, createStandaloneSessionApp } from '../../src/server/app.js';
 import { createGitFixture, type GitFixture } from '../helpers/git-fixture.js';
+import {
+  CONVERSATION_FIXTURE_COMMENT_ID,
+  CONVERSATION_FIXTURE_REPLY_IDS,
+  conversationFixtureDelivery,
+  conversationFixtureReplies,
+} from '../helpers/conversation-fixture.js';
 
 const oid = 'a'.repeat(40);
-const commentId = 'comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const commentId = CONVERSATION_FIXTURE_COMMENT_ID;
 
-// Exported for 30-04 (the patch/uncommitted/standalone V7 builders) and 30-05 (Markdown
-// rendering) to import rather than re-deriving: one comment thread with a developer reply the
-// agent answers, and a trailing developer reply the agent never answers before Finish.
-export const CONVERSATION_FIXTURE_REPLY_IDS = {
-  developerFirst: 'reply_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  agent: 'reply_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-  developerTrailing: 'reply_cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-} as const;
-
-export function conversationFixtureReplies(): DraftReply[] {
-  return [
-    {
-      id: CONVERSATION_FIXTURE_REPLY_IDS.developerFirst,
-      author: 'developer',
-      body: 'Can you take a look at this?',
-      createdAt: '2026-07-23T08:00:01.000Z',
-    },
-    {
-      id: CONVERSATION_FIXTURE_REPLY_IDS.agent,
-      author: 'agent',
-      body: 'Looking into it now.',
-      createdAt: '2026-07-23T08:00:02.000Z',
-    },
-    {
-      id: CONVERSATION_FIXTURE_REPLY_IDS.developerTrailing,
-      author: 'developer',
-      body: 'Any update?',
-      createdAt: '2026-07-23T08:00:03.000Z',
-    },
-  ];
-}
-
-// The comment itself and the first developer reply are acknowledged; the trailing developer
-// reply is not — exercising both `received` outcomes and both `answered` outcomes at once.
-export function conversationFixtureDelivery(
-  overrides: Partial<ConversationDeliveryInput> = {},
-): ConversationDeliveryInput {
-  return {
-    sessionId: 'session_fixture',
-    lastCheckedAt: '2026-07-23T08:00:04.000Z',
-    receivedMessageIds: new Set([commentId, CONVERSATION_FIXTURE_REPLY_IDS.developerFirst]),
-    ...overrides,
-  };
-}
+// Moved to tests/helpers/conversation-fixture.ts (plan 30-05) so tests/unit/review-markdown.test.ts
+// can import it without re-running this file's own describe/test blocks — a *.test.ts file
+// imported from another *.test.ts file re-executes every top-level suite it registers under
+// the importing file (confirmed empirically). Re-exported here unchanged so this file's own
+// name and every existing call site below are untouched.
+export { CONVERSATION_FIXTURE_REPLY_IDS, conversationFixtureDelivery, conversationFixtureReplies };
 
 function path(utf8: string) {
   return {

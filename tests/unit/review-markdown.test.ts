@@ -2,8 +2,21 @@ import { describe, expect, test } from 'vitest';
 import { RENAME_MAP } from '../../src/domain/product-identity.js';
 
 import { ReviewExportV1Schema, ReviewExportV3Schema, ReviewExportV4Schema } from '../../src/contracts/draft.js';
-import { canonicalizeReviewExport } from '../../src/export/review-export.js';
+import {
+  buildReviewExportV1,
+  buildReviewExportV2,
+  buildReviewExportV3,
+  buildReviewExportV4,
+  buildReviewExportV5,
+  buildReviewExportV6,
+  canonicalizeReviewExport,
+  type AcceptedExactPatchReviewSnapshot,
+  type AcceptedReviewSnapshotV1,
+  type AcceptedStandaloneReviewSnapshot,
+  type AcceptedUncommittedReviewSnapshot,
+} from '../../src/export/review-export.js';
 import { renderReviewMarkdown } from '../../src/export/render-review-markdown.js';
+import type { RangeReviewScope } from '../../src/contracts/comparison.js';
 
 const oid = 'a'.repeat(40);
 
@@ -145,6 +158,240 @@ describe('renderReviewMarkdown', () => {
     expect(empty).toMatch(/\n$/u);
     expect(empty).not.toContain('\r');
     expect(empty).not.toContain('/Users/');
+  });
+});
+
+// D-01: today's rendered Markdown, pinned per version, from the renderer as it stands at HEAD
+// — before any edit to src/export/render-review-markdown.ts in a later task. Each fixture
+// carries one open comment whose verification state is not verified (so "Needs reviewer
+// attention" and its exact line order are captured) and one open verified comment (so "Open
+// actionable requests" is captured too), in their exact emission order.
+describe('rendered Markdown pins (D-01): V1-V6 before any renderer edit', () => {
+  const EXPORTED_AT = '2026-07-23T08:02:00.000Z';
+  const verifiedId = 'comment_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const staleId = 'comment_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  function pinnedAnchor(line: number, uniqueKeySeed: string) {
+    return {
+      version: 'durable-anchor-v1' as const,
+      path: path('src/pinned.ts'),
+      safeDisplayPath: 'src/pinned.ts',
+      side: 'head' as const,
+      line,
+      blobOid: oid,
+      selectedText: 'const pinned = true;',
+      context: {
+        before: [{ line: line - 1, text: 'export function pinned() {' }],
+        target: { line, text: 'const pinned = true;' },
+        after: [{ line: line + 1, text: 'return pinned;' }],
+      },
+      contextHash: { algorithm: 'sha256-v1' as const, value: 'b'.repeat(64) },
+      uniqueKey: uniqueKeySeed.repeat(64).slice(0, 64),
+    };
+  }
+
+  function pinnedComments() {
+    return [
+      {
+        id: verifiedId,
+        state: 'open' as const,
+        body: 'Please address this verified item.',
+        anchor: pinnedAnchor(7, 'a'),
+        createdAt: '2026-07-23T08:00:00.000Z',
+        updatedAt: '2026-07-23T08:00:00.000Z',
+      },
+      {
+        id: staleId,
+        state: 'open' as const,
+        body: 'Please address this stale item.',
+        anchor: pinnedAnchor(20, 'b'),
+        createdAt: '2026-07-23T08:00:10.000Z',
+        updatedAt: '2026-07-23T08:00:10.000Z',
+      },
+    ];
+  }
+
+  function pinnedVerification() {
+    return {
+      [verifiedId]: { state: 'verified' as const, reason: 'exact-match' as const },
+      [staleId]: { state: 'stale' as const, reason: 'anchor-mismatch' as const },
+    };
+  }
+
+  function pinnedSnapshotBase(): AcceptedReviewSnapshotV1 {
+    return {
+      acceptedDraft: {
+        schemaVersion: 1,
+        comparison: { baseCommitOid: oid, headCommitOid: oid, mergeBaseOid: oid },
+        revision: 4,
+        summary: 'Pinned review summary',
+        comments: pinnedComments(),
+      },
+      commentVerification: pinnedVerification(),
+      comparison: {
+        selectedBase: { label: 'main', launchOid: oid },
+        selectedHead: { label: 'topic', launchOid: oid },
+        mergeBaseOid: oid,
+        comparisonKey: 'd'.repeat(64),
+      },
+      drift: {
+        observedAt: '2026-07-23T08:01:00.000Z',
+        acknowledged: false,
+        base: { launchOid: oid, currentOid: oid, status: 'unchanged' as const },
+        head: { launchOid: oid, currentOid: oid, status: 'unchanged' as const },
+      },
+    };
+  }
+
+  const PINNED_RANGE: RangeReviewScope = {
+    kind: 'revisions' as const,
+    requestedBase: 'main',
+    requestedHead: 'topic',
+    baseOid: oid,
+    headOid: oid,
+    pathspecs: [],
+    reviewKey: 'd'.repeat(64),
+  };
+
+  function pinnedRangeSnapshot(): AcceptedReviewSnapshotV1 {
+    const base = pinnedSnapshotBase();
+    return {
+      ...base,
+      acceptedDraft: { ...base.acceptedDraft, comparison: { ...base.acceptedDraft.comparison, range: PINNED_RANGE } },
+      comparison: {
+        selectedBase: { label: PINNED_RANGE.requestedBase, launchOid: PINNED_RANGE.baseOid },
+        selectedHead: { label: PINNED_RANGE.requestedHead, launchOid: PINNED_RANGE.headOid },
+        mergeBaseOid: PINNED_RANGE.baseOid,
+        comparisonKey: PINNED_RANGE.reviewKey,
+      },
+    };
+  }
+
+  const PINNED_PATCH = {
+    digest: 'e'.repeat(64),
+    validationTarget: { kind: 'repository' as const },
+    reviewKey: 'f'.repeat(64),
+    snapshot: { status: 'drifted' as const, files: [] },
+  };
+
+  function pinnedPatchSnapshot(): AcceptedExactPatchReviewSnapshot {
+    const base = pinnedSnapshotBase();
+    return {
+      acceptedDraft: {
+        ...base.acceptedDraft,
+        comparison: {
+          kind: 'exact-patch' as const,
+          digest: PINNED_PATCH.digest,
+          validationTarget: PINNED_PATCH.validationTarget,
+          reviewKey: PINNED_PATCH.reviewKey,
+        },
+      },
+      commentVerification: base.commentVerification,
+    };
+  }
+
+  const PINNED_STANDALONE = {
+    originalArguments: ['src/pinned.ts'],
+    resolvedPaths: [path('src/pinned.ts')],
+    fileDigests: [{ path: path('src/pinned.ts'), sha256: 'e'.repeat(64) }],
+    snapshotChain: ['e'.repeat(64)],
+    reviewKey: 'f'.repeat(64),
+  };
+
+  function pinnedStandaloneSnapshot(): AcceptedStandaloneReviewSnapshot {
+    const base = pinnedSnapshotBase();
+    return {
+      acceptedDraft: {
+        ...base.acceptedDraft,
+        comparison: {
+          kind: 'uncommitted' as const,
+          sourceKind: 'standalone' as const,
+          reviewKey: PINNED_STANDALONE.reviewKey,
+          snapshotChain: PINNED_STANDALONE.snapshotChain,
+        },
+      },
+      commentVerification: base.commentVerification,
+    };
+  }
+
+  const PINNED_UNCOMMITTED = {
+    sourceKind: 'staged' as const,
+    baseCommitOid: oid,
+    pathspecs: [],
+    reviewKey: 'e'.repeat(64),
+    snapshotChain: ['e'.repeat(64)],
+  };
+
+  function pinnedUncommittedSnapshot(): AcceptedUncommittedReviewSnapshot {
+    const base = pinnedSnapshotBase();
+    return {
+      acceptedDraft: {
+        ...base.acceptedDraft,
+        comparison: {
+          kind: 'uncommitted' as const,
+          sourceKind: PINNED_UNCOMMITTED.sourceKind,
+          baseCommitOid: PINNED_UNCOMMITTED.baseCommitOid,
+          reviewKey: PINNED_UNCOMMITTED.reviewKey,
+          snapshotChain: PINNED_UNCOMMITTED.snapshotChain,
+        },
+      },
+      commentVerification: base.commentVerification,
+    };
+  }
+
+  test('V1 pinned comparison Markdown', () => {
+    const markdown = renderReviewMarkdown(canonicalizeReviewExport(buildReviewExportV1(pinnedSnapshotBase(), EXPORTED_AT)));
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v1-markdown');
+  });
+
+  test('V2 pinned range Markdown', () => {
+    const markdown = renderReviewMarkdown(
+      canonicalizeReviewExport(buildReviewExportV2(pinnedRangeSnapshot(), PINNED_RANGE, EXPORTED_AT)),
+    );
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v2-markdown');
+  });
+
+  test('V3 pinned exact patch Markdown', () => {
+    const markdown = renderReviewMarkdown(
+      canonicalizeReviewExport(buildReviewExportV3(pinnedPatchSnapshot(), PINNED_PATCH, EXPORTED_AT)),
+    );
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v3-markdown');
+  });
+
+  test('V4 pinned standalone Markdown', () => {
+    const markdown = renderReviewMarkdown(
+      canonicalizeReviewExport(buildReviewExportV4(pinnedStandaloneSnapshot(), PINNED_STANDALONE, EXPORTED_AT)),
+    );
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v4-markdown');
+  });
+
+  test('V5 pinned uncommitted Markdown', () => {
+    const markdown = renderReviewMarkdown(
+      canonicalizeReviewExport(
+        buildReviewExportV5(pinnedUncommittedSnapshot(), PINNED_UNCOMMITTED, { changed: false, paths: [] }, EXPORTED_AT),
+      ),
+    );
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v5-markdown');
+  });
+
+  test('V6 pinned standalone+drift Markdown', () => {
+    const markdown = renderReviewMarkdown(
+      canonicalizeReviewExport(
+        buildReviewExportV6(
+          pinnedStandaloneSnapshot(),
+          PINNED_STANDALONE,
+          { changed: true, paths: [path('src/pinned.ts')] },
+          EXPORTED_AT,
+        ),
+      ),
+    );
+    expect(markdown).toContain('Anchor state:');
+    expect(markdown).toMatchSnapshot('v6-markdown');
   });
 });
 
