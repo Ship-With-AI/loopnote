@@ -637,4 +637,36 @@ test('V1-V4 regression: all pre-existing review-export fixtures still parse and 
   );
   expect(decoder.decode(canonicalizeReviewExport(v4))).toMatchSnapshot('v4');
   expect(ReviewExportV4Schema.parse(v4)).toEqual(v4);
+
+  const uncommittedScope = {
+    sourceKind: 'staged' as const,
+    baseCommitOid: oid,
+    pathspecs: [],
+    reviewKey: 'e'.repeat(64),
+    snapshotChain: ['e'.repeat(64)],
+  };
+  const v5 = buildReviewExportV5(
+    uncommittedSnapshot('staged', oid),
+    uncommittedScope,
+    { changed: false, paths: [] },
+    '2026-07-23T08:02:00.000Z',
+  );
+  expect(decoder.decode(canonicalizeReviewExport(v5))).toMatchSnapshot('v5');
+  expect(ReviewExportV5Schema.parse(v5)).toEqual(v5);
+
+  const standaloneScopeV6 = {
+    originalArguments: ['src/a.ts'],
+    resolvedPaths: [path('src/a.ts')],
+    fileDigests: [{ path: path('src/a.ts'), sha256: 'e'.repeat(64) }],
+    snapshotChain: ['e'.repeat(64)],
+    reviewKey: 'e'.repeat(64),
+  };
+  const v6 = buildReviewExportV6(
+    standaloneSnapshot(),
+    standaloneScopeV6,
+    { changed: false, paths: [] },
+    '2026-07-23T08:02:00.000Z',
+  );
+  expect(decoder.decode(canonicalizeReviewExport(v6))).toMatchSnapshot('v6');
+  expect(ReviewExportV6Schema.parse(v6)).toEqual(v6);
 });
