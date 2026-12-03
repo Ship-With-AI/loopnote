@@ -72,7 +72,7 @@ import { projectOrphanedCommentGroup } from './model/orphaned-comments.js';
 import { flattenThreadOrder, nextThread, previousThread } from './model/thread-order.js';
 import { resolvePathToFileId } from './model/refresh-resolution.js';
 import { useConversationPolling } from './composables/useConversationPolling.js';
-import { applyUnreadTick } from './model/unread-threads.js';
+import { applyUnreadTick, clearUnreadThread } from './model/unread-threads.js';
 import type { SendReplyOutcome } from './components/CommentThread.vue';
 
 type CanonicalReviewDraft = Readonly<{
@@ -426,15 +426,9 @@ function stopCommentVisibilityTracking(): void {
 // D-08: clears a thread's unread mark the moment it becomes viewed — there
 // is no "mark all read" control; clearing is always per thread.
 watch(viewedCommentIds, (viewed) => {
-  if (unreadThreadIds.value.size === 0) return;
-  let next: Set<string> | undefined;
-  for (const id of viewed) {
-    if (unreadThreadIds.value.has(id)) {
-      next ??= new Set(unreadThreadIds.value);
-      next.delete(id);
-    }
-  }
-  if (next !== undefined) unreadThreadIds.value = next;
+  let current = unreadThreadIds.value;
+  for (const id of viewed) current = clearUnreadThread(current, id);
+  if (current !== unreadThreadIds.value) unreadThreadIds.value = current;
 });
 
 const liveWorkspaceComments = computed(() =>
