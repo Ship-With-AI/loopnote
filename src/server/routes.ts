@@ -18,6 +18,7 @@ import {
   AgentSessionResponseSchema,
   AgentWaitResponseSchema,
   ConversationLivenessSchema,
+  ConversationRevisionProbeResponseSchema,
   AgentReplyRequestSchema,
   AgentReplyResultSchema,
   type AgentReplyResult,
@@ -284,6 +285,32 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
           return unavailable(reply, 400);
         }
         return ConversationLivenessSchema.parse(await capabilities.conversation!.liveness());
+      },
+    );
+  }
+
+  // 29-01: revision-only probe — loads the stored draft and returns its revision without
+  // anchor verification or a draft-view build, so a 2s poll can afford to call it (T-29-19).
+  // Same browser-token-only placement as the liveness route above.
+  if (capabilities.conversation !== undefined) {
+    app.get<{ Querystring: Record<string, never> }>(
+      '/api/conversation/revision',
+      { schema: { querystring: EMPTY_QUERY_SCHEMA } },
+      async (request, reply) => {
+        if (
+          Object.keys(request.query).length !== 0
+          || request.body !== undefined
+          || request.headers['content-length'] !== undefined
+          || request.headers['content-type'] !== undefined
+        ) {
+          return unavailable(reply, 400);
+        }
+        const load = await capabilities.draftStore.loadState();
+        return ConversationRevisionProbeResponseSchema.parse(
+          load.kind === 'current'
+            ? { kind: 'current' as const, revision: load.draft.revision }
+            : { kind: 'missing' as const },
+        );
       },
     );
   }

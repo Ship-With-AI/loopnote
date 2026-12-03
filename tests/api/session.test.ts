@@ -91,11 +91,12 @@ afterEach(async () => {
 
 function buildApp(
   comparison = comparisonFixture(),
-  options: { readonly onCapabilityLookup?: (fileId: string) => void } = {},
+  options: { readonly onCapabilityLookup?: (fileId: string) => void; readonly conversationCapable?: true } = {},
 ): SecurityAwareApp {
   const app = createSessionApp(comparison, {
     sessionToken: token,
     onCapabilityLookup: options.onCapabilityLookup,
+    ...(options.conversationCapable === undefined ? {} : { conversationCapable: options.conversationCapable }),
   } as never) as SecurityAwareApp;
   apps.add(app);
   if (typeof app.bindSessionSecurity === 'function') {
@@ -329,5 +330,20 @@ describe('frozen opaque session capabilities', () => {
 
     expectGenericDenial(response);
     expect(lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe('conversation capability on the session payload (D-11)', () => {
+  test('a conversation-capable session exposes the enabled capability', async () => {
+    const app = buildApp(comparisonFixture(), { conversationCapable: true });
+    const response = await app.inject({ method: 'GET', url: '/api/session', headers });
+    expect(response.json()).toMatchObject({ conversation: { enabled: true } });
+  });
+
+  test('a session without the conversation capability omits the key entirely, keeping the payload byte-identical to today', async () => {
+    const app = buildApp();
+    const response = await app.inject({ method: 'GET', url: '/api/session', headers });
+    const body = response.json() as Record<string, unknown>;
+    expect('conversation' in body).toBe(false);
   });
 });

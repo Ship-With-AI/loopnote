@@ -480,6 +480,7 @@ export function createCapabilityRegistry(
         }),
     ...(options.attachedCompletion === undefined ? {} : { attached: { kind: 'agent-review' as const } }),
     ...(options.support === undefined ? {} : { support: { enabled: true as const } }),
+    ...(options.conversationCapable === undefined ? {} : { conversation: { enabled: true as const } }),
     repoName: basename(comparison.repositoryRoot),
 
     files: comparison.changedFiles.map((file) => {
@@ -826,6 +827,7 @@ export async function createExactPatchCapabilityRegistry(
     ...(await snapshot.session()),
     ...(options.attachedCompletion === undefined ? {} : { attached: { kind: 'agent-review' as const } }),
     ...(options.support === undefined ? {} : { support: { enabled: true as const } }),
+    ...(options.conversationCapable === undefined ? {} : { conversation: { enabled: true as const } }),
     repoName: basename(grounded.repositoryRoot),
   });
   const session = await sessionResponse();
@@ -1124,6 +1126,7 @@ export async function createUncommittedCapabilityRegistry(
       })),
       ...(options.attachedCompletion === undefined ? {} : { attached: { kind: 'agent-review' as const } }),
       ...(options.support === undefined ? {} : { support: { enabled: true as const } }),
+      ...(options.conversationCapable === undefined ? {} : { conversation: { enabled: true as const } }),
       repoName: basename(scope.repositoryRoot),
     });
   };
@@ -1497,6 +1500,7 @@ export async function createStandaloneCapabilityRegistry(
       })),
       ...(options.attachedCompletion === undefined ? {} : { attached: { kind: 'agent-review' as const } }),
       ...(options.support === undefined ? {} : { support: { enabled: true as const } }),
+      ...(options.conversationCapable === undefined ? {} : { conversation: { enabled: true as const } }),
       repoName: basename(scope.repositoryRoot),
     });
   };

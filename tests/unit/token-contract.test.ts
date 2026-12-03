@@ -9,6 +9,7 @@ import { TOKEN_ROOT_CSS } from 'virtual:loopnote-tokens';
 import { CANONICAL_TOKENS } from '../../scripts/css-token-contract.mjs';
 import { tokenRootPlugin } from '../../scripts/token-root-plugin.mjs';
 import { canonicalRoot, independentRootCss } from '../helpers/canonical-root.js';
+import { createSessionClient, SessionClientError } from '../../src/web/api/client.js';
 import {
   normalizeColor,
   normalizeDeclaration,
@@ -163,4 +164,26 @@ describe('token contract', () => {
     expect(buildTokens).toEqual(filesystemTokens);
   });
 
+});
+
+describe('session client revision probe parse and failure mapping (D-07)', () => {
+  const token = 'a'.repeat(43);
+
+  it('a well-formed revision probe response parses and returns its revision', async () => {
+    const client = createSessionClient({
+      location: { hash: `#token=${token}`, pathname: '/', search: '' },
+      history: { state: null, replaceState() {} },
+      fetch: async () => new Response(JSON.stringify({ kind: 'current', revision: 3 }), { status: 200 }),
+    });
+    await expect(client.getConversationRevision()).resolves.toEqual({ kind: 'current', revision: 3 });
+  });
+
+  it('a malformed revision probe response surfaces as a failed read, not a value', async () => {
+    const client = createSessionClient({
+      location: { hash: `#token=${token}`, pathname: '/', search: '' },
+      history: { state: null, replaceState() {} },
+      fetch: async () => new Response(JSON.stringify({ kind: 'current' }), { status: 200 }),
+    });
+    await expect(client.getConversationRevision()).rejects.toThrow(SessionClientError);
+  });
 });

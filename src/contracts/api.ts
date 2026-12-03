@@ -488,6 +488,19 @@ export const ConversationLivenessSchema = z
 
 export type ConversationLiveness = z.infer<typeof ConversationLivenessSchema>;
 
+export const ConversationRevisionProbeResponseSchema = z
+  .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('current'), revision: RevisionSchema }).readonly(),
+    z.strictObject({ kind: z.literal('missing') }).readonly(),
+  ])
+  .readonly();
+
+export type ConversationRevisionProbeResponse = z.infer<typeof ConversationRevisionProbeResponseSchema>;
+
+export const SessionConversationCapabilitySchema = z
+  .strictObject({ enabled: z.literal(true) })
+  .readonly();
+
 export const SessionSupportCapabilitySchema = z
   .strictObject({ enabled: z.literal(true) })
   .readonly();
@@ -502,6 +515,7 @@ const PinnedSessionResponseSchema = z
     files: z.array(SessionFileSchema).readonly(),
     attached: AttachedSessionMarkerSchema.optional(),
     support: SessionSupportCapabilitySchema.optional(),
+    conversation: SessionConversationCapabilitySchema.optional(),
     repoName: z.string().optional(),
 
   })
@@ -533,6 +547,7 @@ const ExactPatchSessionResponseSchema = z
     files: z.array(SessionFileSchema).readonly(),
     attached: AttachedSessionMarkerSchema.optional(),
     support: SessionSupportCapabilitySchema.optional(),
+    conversation: SessionConversationCapabilitySchema.optional(),
     repoName: z.string().optional(),
   })
   .readonly();
@@ -552,6 +567,7 @@ const UncommittedSessionResponseSchema = z
     files: z.array(SessionFileSchema).readonly(),
     attached: AttachedSessionMarkerSchema.optional(),
     support: SessionSupportCapabilitySchema.optional(),
+    conversation: SessionConversationCapabilitySchema.optional(),
     repoName: z.string().optional(),
   })
   .readonly();

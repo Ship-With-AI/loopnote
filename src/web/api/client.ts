@@ -22,6 +22,7 @@ import {
   SupportStartRequestSchema,
   SupportStartResultSchema,
   SupportStatusSchema,
+  ConversationRevisionProbeResponseSchema,
   type DraftLoadResponse,
   type AppendLoopnoteIgnoreResult,
   type DraftMutationRequest,
@@ -37,6 +38,7 @@ import {
   type SupportAction,
   type SupportStartResult,
   type SupportStatus,
+  type ConversationRevisionProbeResponse,
   SelectorDriftResponseSchema,
   type SelectorDriftResponse,
   PatchStatusResponseSchema,
@@ -103,6 +105,7 @@ export interface SessionClient {
   getSelectorDrift(): Promise<SelectorDriftResponse>;
   getPatchStatus(): Promise<PatchStatusResponse>;
   getSupportStatus(): Promise<SupportStatus>;
+  getConversationRevision(): Promise<ConversationRevisionProbeResponse>;
   startSupportAction(action: SupportAction): Promise<SupportStartResult>;
   refreshSupportStatus(): Promise<SupportStatus>;
   refreshWorktreeSnapshot(): Promise<RefreshResult>;
@@ -185,6 +188,13 @@ export function createSessionClient(environment: SessionClientEnvironment = {}):
     sessionToken: token,
     async getSupportStatus() {
       const result = SupportStatusSchema.safeParse(await requestJson('/api/support/status', 'GET', 'session'));
+      if (!result.success) throw new SessionClientError('session', SESSION_UNAVAILABLE_MESSAGE);
+      return result.data;
+    },
+    async getConversationRevision() {
+      const result = ConversationRevisionProbeResponseSchema.safeParse(
+        await requestJson('/api/conversation/revision', 'GET', 'session'),
+      );
       if (!result.success) throw new SessionClientError('session', SESSION_UNAVAILABLE_MESSAGE);
       return result.data;
     },
