@@ -1338,6 +1338,7 @@ function selectFile(fileId: string): void {
 }
 
 function revealCommentFromPanel(commentId: string, fileId: string, side: WorkspaceComment['side'], line: number): void {
+  unreadThreadIds.value = clearUnreadThread(unreadThreadIds.value, commentId); // D-08: revealing from the tab clears unread independent of viewport timing
   if (fileId !== selectedFile.value?.fileId) selectFile(fileId);
   collapsedByCommentId.value = new Map([...collapsedByCommentId.value, [commentId, false]]);
   // Three nested ticks: file switch (selectFile, if cross-file) -> diff remount ->
@@ -2034,6 +2035,8 @@ onBeforeUnmount(() => {
           :flat-file-rows="flatFileRows"
           :open="panelOpen"
           :comments="workspaceComments"
+          :conversation="conversationEnabled"
+          :unread-thread-ids="unreadThreadIds"
           :summary="reviewDraft.canonical.summary"
           :summary-buffer="reviewDraft.summaryBuffer"
           :revision="reviewDraft.canonical.revision"

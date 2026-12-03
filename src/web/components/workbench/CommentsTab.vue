@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 
 import { fileTypeMarkFor } from '../../model/file-tree.js';
 import type { VisibleFileTreeLeaf } from '../../model/file-tree.js';
 import { projectCommentsTabFileGroups } from '../../model/comments-tab-groups.js';
 import type { CommentsTabBucket, CommentsTabRow } from '../../model/comments-tab-groups.js';
 import { projectOrphanedCommentGroup } from '../../model/orphaned-comments.js';
+import { formatRelativeTime } from '../../model/relative-time.js';
 import type { WorkspaceComment } from '../../model/workspace-state.js';
+import { useRelativeTimeTicker } from '../../composables/useRelativeTimeTicker.js';
 import PathText from '../ui/PathText.vue';
 import ReviewStateBadge from '../ui/ReviewStateBadge.vue';
 import UiIcon, { type UiIconName } from '../ui/UiIcon.vue';
 
-const props = defineProps<{
-  comments: readonly WorkspaceComment[];
-  flatFileRows: readonly VisibleFileTreeLeaf[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    comments: readonly WorkspaceComment[];
+    flatFileRows: readonly VisibleFileTreeLeaf[];
+    conversation?: boolean;
+    unreadThreadIds?: ReadonlySet<string>;
+  }>(),
+  { conversation: false, unreadThreadIds: () => new Set() },
+);
 
 const emit = defineEmits<{
   reveal: [commentId: string, fileId: string, side: WorkspaceComment['side'], line: number];
@@ -22,6 +29,9 @@ const emit = defineEmits<{
 
 const fileGroups = computed(() => projectCommentsTabFileGroups(props.comments, props.flatFileRows));
 const orphanedGroups = computed(() => projectOrphanedCommentGroup(props.comments));
+
+const ticker = useRelativeTimeTicker();
+onBeforeUnmount(() => ticker.release());
 
 // Session-local file-group disclosure state — never lifted to BottomPanel.vue/App.vue,
 // per 24-PATTERNS.md's disclosure-state rule (same precedent as SummarySection.vue:25 /
@@ -56,6 +66,26 @@ function groupMark(leaf: VisibleFileTreeLeaf): Readonly<{ text: string; tone: st
 function sideLineLabel(row: CommentsTabRow): string {
   return `${row.comment.side === 'base' ? 'B' : 'H'}${row.comment.line}`;
 }
+
+function isUnread(commentId: string): boolean {
+  return props.unreadThreadIds?.has(commentId) === true;
+}
+
+function authorLabel(author: 'developer' | 'agent'): string {
+  return author === 'agent' ? 'Agent' : 'You';
+}
+
+function absoluteTime(value: string): string {
+  return new Date(value).toLocaleString();
+}
+
+function relativeTime(value: string): string {
+  return formatRelativeTime(value, ticker.now.value);
+}
+
+function reveal(row: CommentsTabRow, fileId: string): void {
+  emit('reveal', row.comment.id, fileId, row.comment.side, row.comment.line);
+}
 </script>
 
 <template>
@@ -82,21 +112,44 @@ function sideLineLabel(row: CommentsTabRow): string {
         </div>
 
         <ul v-if="!isCollapsed(group.leaf.fileId)" class="comments-tab__rows" role="list">
-          <li
-            v-for="row in group.rows"
-            :key="row.comment.id"
-            class="comments-tab__row"
-            :class="`comments-tab__row--${row.bucket}`"
-            role="button"
-            tabindex="0"
-            @click="emit('reveal', row.comment.id, group.leaf.fileId, row.comment.side, row.comment.line)"
-            @keydown.enter="emit('reveal', row.comment.id, group.leaf.fileId, row.comment.side, row.comment.line)"
-            @keydown.space.prevent="emit('reveal', row.comment.id, group.leaf.fileId, row.comment.side, row.comment.line)"
-          >
-            <UiIcon :name="BUCKET_ICON[row.bucket]" class="comments-tab__row-icon" />
-            <span class="comments-tab__row-text">{{ row.comment.body }}</span>
-            <span class="comments-tab__row-location">{{ sideLineLabel(row) }}</span>
-          </li>
+          <template v-for="row in group.rows" :key="row.comment.id">
+            <li
+              class="comments-tab__row"
+              :class="`comments-tab__row--${row.bucket}`"
+              role="button"
+              tabindex="0"
+              :aria-label="conversation && isUnread(row.comment.id) ? `Unread. ${row.comment.body} ${sideLineLabel(row)}` : undefined"
+              @click="reveal(row, group.leaf.fileId)"
+              @keydown.enter="reveal(row, group.leaf.fileId)"
+              @keydown.space.prevent="reveal(row, group.leaf.fileId)"
+            >
+              <span v-if="conversation && isUnread(row.comment.id)" class="comments-tab__unread-glyph" aria-hidden="true">•</span>
+              <UiIcon :name="BUCKET_ICON[row.bucket]" class="comments-tab__row-icon" />
+              <span class="comments-tab__row-text">{{ row.comment.body }}</span>
+              <ReviewStateBadge v-if="conversation && row.newReply" kind="information" label="New reply" size="compact" />
+              <span v-if="conversation && row.waiting" class="comments-tab__row-waiting">Waiting for agent</span>
+              <span class="comments-tab__row-location">{{ sideLineLabel(row) }}</span>
+            </li>
+            <li v-if="conversation && row.replies.length > 0" class="comments-tab__row-replies">
+              <ul class="comments-tab__replies" role="list">
+                <li
+                  v-for="reply in row.replies"
+                  :key="reply.id"
+                  class="comments-tab__reply"
+                  :class="{ 'comments-tab__reply--agent': reply.author === 'agent' }"
+                  role="button"
+                  tabindex="0"
+                  @click="reveal(row, group.leaf.fileId)"
+                  @keydown.enter="reveal(row, group.leaf.fileId)"
+                  @keydown.space.prevent="reveal(row, group.leaf.fileId)"
+                >
+                  <span class="comments-tab__reply-author">{{ authorLabel(reply.author) }}</span>
+                  <span class="comments-tab__reply-body">{{ reply.body }}</span>
+                  <time :datetime="reply.createdAt" :title="absoluteTime(reply.createdAt)" class="comments-tab__reply-time">{{ relativeTime(reply.createdAt) }}</time>
+                </li>
+              </ul>
+            </li>
+          </template>
         </ul>
       </li>
 
@@ -221,5 +274,66 @@ function sideLineLabel(row: CommentsTabRow): string {
 
 .comments-tab__row--stale .comments-tab__row-location {
   color: var(--status-warning-foreground);
+}
+
+.comments-tab__unread-glyph {
+  flex: 0 0 auto;
+  font-weight: var(--font-weight-semibold);
+}
+
+.comments-tab__row-waiting {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--font-size-metadata);
+  line-height: var(--line-height-metadata);
+}
+
+.comments-tab__row-replies {
+  list-style: none;
+}
+
+.comments-tab__replies {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  list-style: none;
+}
+
+.comments-tab__reply {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: var(--font-size-metadata);
+  line-height: var(--line-height-metadata);
+}
+
+.comments-tab__reply--agent {
+  border-inline-start: var(--selected-rail-width) solid var(--interactive-accent);
+  padding-inline-start: var(--space-2);
+}
+
+.comments-tab__reply-author {
+  flex: 0 0 auto;
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.comments-tab__reply-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comments-tab__reply-time {
+  flex: 0 0 auto;
+  color: var(--text-muted);
 }
 </style>

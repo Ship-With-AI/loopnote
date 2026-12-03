@@ -46,8 +46,10 @@ const props = withDefaults(
     readonly isExactPatch?: boolean;
     readonly exportSupported?: boolean;
     readonly activeTab?: PanelTab;
+    readonly conversation?: boolean;
+    readonly unreadThreadIds?: ReadonlySet<string>;
   }>(),
-  { exportSupported: true, activeTab: 'comments', flatFileRows: () => [] },
+  { exportSupported: true, activeTab: 'comments', flatFileRows: () => [], conversation: false, unreadThreadIds: () => new Set() },
 );
 
 const emit = defineEmits<{
@@ -167,6 +169,8 @@ defineExpose({ focusActiveTab });
         v-if="activeTab === 'comments'"
         :comments="comments"
         :flat-file-rows="flatFileRows"
+        :conversation="conversation"
+        :unread-thread-ids="unreadThreadIds"
         @reveal="(commentId, fileId, side, line) => emit('reveal', commentId, fileId, side, line)"
       />
     </div>
