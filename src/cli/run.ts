@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 
 import open from 'open';
 import { z } from 'zod';
@@ -1618,6 +1618,11 @@ export async function run(
       await launchPinnedSession(launchOptions);
     });
 
+  // D-17: `.exitOverride()` on these two subcommand instances only, never on the root
+  // program — root's own help/version/unknown-argument behaviour (process.exit) is
+  // asserted elsewhere and must stay untouched. Commander's default for a subcommand parse
+  // failure is a direct process.exit with a status that contradicts D-02's locked matrix and
+  // can truncate a pending write; exitOverride throws a CommanderError instead, caught below.
   program
     .command('wait')
     .description('Wait for the next conversation event from a live attached review session')
@@ -1626,7 +1631,8 @@ export async function run(
     .option('--timeout <seconds>', 'Seconds to hold the request open, 1-600 (default: 90)')
     .action(async (cliOptions: { readonly session?: string; readonly after?: string; readonly timeout?: string }) => {
       await runWaitCommand({ cwd: process.cwd(), ...cliOptions });
-    });
+    })
+    .exitOverride();
 
   program
     .command('reply <thread>')
@@ -1635,7 +1641,15 @@ export async function run(
     .option('--body-file <path>', 'Read the reply body from this file instead of standard input')
     .action(async (thread: string, cliOptions: { readonly session?: string; readonly bodyFile?: string }) => {
       await runReplyCommand({ cwd: process.cwd(), thread, ...cliOptions });
-    });
+    })
+    .exitOverride();
 
-  await program.parseAsync(process.argv);
+  try {
+    await program.parseAsync(process.argv);
+  } catch (error) {
+    if (!(error instanceof CommanderError)) throw error;
+    // Help/version were already written to stdout by Commander itself; every other thrown
+    // code (unknown option, missing/excess argument, ...) is D-02's "invalid arguments" exit.
+    process.exitCode = error.code === 'commander.helpDisplayed' || error.code === 'commander.version' ? 0 : 2;
+  }
 }

@@ -6,6 +6,7 @@ import {
   resolveConversationSession,
   type ResolveConversationSessionInput,
   type ResolveConversationSessionResult,
+  type SessionSummary,
 } from './session-discovery.js';
 import { writeStdout } from './stdout-writer.js';
 import { CommentBodySchema } from '../contracts/draft.js';
@@ -40,6 +41,17 @@ function parseTimeoutSeconds(raw: string | undefined): number | undefined {
   return value >= MIN_TIMEOUT_SECONDS && value <= MAX_TIMEOUT_SECONDS ? value : undefined;
 }
 
+// PROTO-05/D-02: renders exactly Phase 27's resolver summary fields — id, mode, start time and
+// pid, never a token or a port (the summary type itself excludes them) — so a skill failing on
+// this exit-2 diagnostic can still tell the live sessions apart without reaching for the
+// descriptor.
+function describeAmbiguousSessions(sessions: readonly SessionSummary[]): string {
+  const list = sessions
+    .map((session) => `${session.sessionId} (mode: ${session.mode}, started: ${session.startedAt}, pid: ${session.pid})`)
+    .join('; ');
+  return `Multiple live sessions found; pass --session <id> to choose one: ${list}`;
+}
+
 /**
  * The `wait` subcommand action: resolves the session through Phase 27's resolver, validates its
  * arguments before any network work, and on success writes exactly one JSON object through the
@@ -62,7 +74,7 @@ export async function runWaitCommand(
   const timeoutSeconds = parseTimeoutSeconds(input.timeout);
   if (timeoutSeconds === undefined) {
     output(`--timeout must be an integer between ${MIN_TIMEOUT_SECONDS} and ${MAX_TIMEOUT_SECONDS}.`);
-    setExitStatus(1);
+    setExitStatus(2);
     return;
   }
 
@@ -73,9 +85,8 @@ export async function runWaitCommand(
     return;
   }
   if (resolved.kind === 'ambiguous') {
-    const ids = resolved.sessions.map((session) => session.sessionId).join(', ');
-    output(`Multiple live sessions found; pass --session <id> to choose one: ${ids}`);
-    setExitStatus(1);
+    output(describeAmbiguousSessions(resolved.sessions));
+    setExitStatus(2);
     return;
   }
 
@@ -180,9 +191,8 @@ export async function runReplyCommand(
     return;
   }
   if (resolved.kind === 'ambiguous') {
-    const ids = resolved.sessions.map((session) => session.sessionId).join(', ');
-    output(`Multiple live sessions found; pass --session <id> to choose one: ${ids}`);
-    setExitStatus(1);
+    output(describeAmbiguousSessions(resolved.sessions));
+    setExitStatus(2);
     return;
   }
 

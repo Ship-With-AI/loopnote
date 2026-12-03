@@ -265,8 +265,7 @@ describe('runWaitCommand', () => {
 
       expect(client.wait).not.toHaveBeenCalled();
       expect(resolveSession).not.toHaveBeenCalled();
-      expect(captured.exitStatuses).toHaveLength(1);
-      expect(captured.exitStatuses[0]).not.toBe(0);
+      expect(captured.exitStatuses).toEqual([2]);
       expect(captured.diagnostics).toHaveLength(1);
     },
   );
@@ -330,6 +329,40 @@ describe('runWaitCommand', () => {
     expect(client.wait).not.toHaveBeenCalled();
     expect(captured.exitStatuses).toEqual([2]);
     expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('an ambiguous session (more than one live, no selector) exits 2 with empty stdout and a stderr listing naming each session\'s id, mode, start time and pid, with no token', async () => {
+    const captured = capture();
+    const client = stubClient(vi.fn());
+    const startedAt = new Date().toISOString();
+
+    await runWaitCommand(
+      { cwd: '/tmp' },
+      dependenciesFor(captured, {
+        resolveSession: async () => ({
+          kind: 'ambiguous',
+          sessions: [
+            { sessionId: 'session_aaa', mode: 'uncommitted', startedAt, pid: 111 },
+            { sessionId: 'session_bbb', mode: 'revisions', startedAt, pid: 222 },
+          ],
+        }),
+        client,
+      }),
+    );
+
+    expect(client.wait).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+    expect(captured.diagnostics).toHaveLength(1);
+    const [message] = captured.diagnostics;
+    expect(message).toContain('session_aaa');
+    expect(message).toContain('session_bbb');
+    expect(message).toContain('uncommitted');
+    expect(message).toContain('revisions');
+    expect(message).toContain(startedAt);
+    expect(message).toContain('111');
+    expect(message).toContain('222');
+    expect(message!.includes(agentToken)).toBe(false);
   });
 });
 
@@ -519,5 +552,40 @@ describe('runReplyCommand', () => {
     expect(client.reply).not.toHaveBeenCalled();
     expect(captured.exitStatuses).toEqual([2]);
     expect(captured.chunks).toHaveLength(0);
+  });
+
+  test('an ambiguous session (more than one live, no selector) exits 2 with empty stdout and a stderr listing naming each session\'s id, mode, start time and pid, with no token', async () => {
+    const captured = capture();
+    const client = stubReplyClient(vi.fn());
+    const startedAt = new Date().toISOString();
+
+    await runReplyCommand(
+      { cwd: '/tmp', thread: `comment_${'a'.repeat(36)}` },
+      replyDependenciesFor(captured, {
+        resolveSession: async () => ({
+          kind: 'ambiguous',
+          sessions: [
+            { sessionId: 'session_aaa', mode: 'uncommitted', startedAt, pid: 111 },
+            { sessionId: 'session_bbb', mode: 'revisions', startedAt, pid: 222 },
+          ],
+        }),
+        client,
+        stdin: asyncBody('An answer.'),
+      }),
+    );
+
+    expect(client.reply).not.toHaveBeenCalled();
+    expect(captured.exitStatuses).toEqual([2]);
+    expect(captured.chunks).toHaveLength(0);
+    expect(captured.diagnostics).toHaveLength(1);
+    const [message] = captured.diagnostics;
+    expect(message).toContain('session_aaa');
+    expect(message).toContain('session_bbb');
+    expect(message).toContain('uncommitted');
+    expect(message).toContain('revisions');
+    expect(message).toContain(startedAt);
+    expect(message).toContain('111');
+    expect(message).toContain('222');
+    expect(message!.includes(agentToken)).toBe(false);
   });
 });
