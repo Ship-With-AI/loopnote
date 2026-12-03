@@ -158,6 +158,13 @@ Minted once per invocation as `` reply_${randomUUID()} `` (the `ReplyIdSchema` s
 | **2** | Local body-read/validation failure (byte cap, invalid UTF-8, blank/oversize per `CommentBodySchema`) **or** server result `status: 'invalidTarget'` (unknown/malformed thread) **or** session resolution returns `kind: 'none'` (no live session). | Nothing. |
 | **1** | Session resolution returns `kind: 'ambiguous'` (still the pre-existing mapping — the full session-resolution exit matrix stays plan 04's job) **or** server result is anything else (`replyLimitExceeded`, `persistenceFailure`, `readOnly`, `conflictExhausted`) **or** a second transport failure after the one retry. | Nothing. |
 
+> **Superseded for session resolution (2026-12-03, 28-REVIEW.md WR-03).** Plan 04 finished the
+> matrix this table left open: `kind: 'ambiguous'` now exits **2**, not 1, for both subcommands.
+> The server-result rows above are still accurate — including `conflictExhausted` → exit 1,
+> which plan 04's own table originally omitted. **`28-04-SUMMARY.md`'s exit-status matrix is the
+> single authority Phase 30's skill should encode**; this section documents only what plan 03
+> shipped.
+
 Diagnostics always go to the injected `output` port (stderr by default), never stdout. The agent token appears in neither stream (asserted against a real listening session).
 
 ### `/api/agent/reply` request/result field names (server contract the client and CLI both depend on)
@@ -269,7 +276,7 @@ None beyond the deviations above.
 
 - The answering half of the protocol (PROTO-04) and the post-Finish terminal answers (PROTO-06) are proven end to end, including the one-microtask race window around Finish.
 - Plan 04 can build directly on this plan's exit-status work: the `ambiguous` session-resolution case (still exit 1 for both subcommands) and Commander's positional-collision edge are the remaining named gaps in the CLI exit-code matrix.
-- Phase 30's skill can rely on the Reply Command Surface section above as the authoritative contract for `loopnote reply`'s flags, body routes, and every exit status.
+- Phase 30's skill can rely on the Reply Command Surface section above as the authoritative contract for `loopnote reply`'s flags, body routes, reply-id reuse, and server result statuses — but take the **exit statuses** from `28-04-SUMMARY.md`'s matrix, which supersedes this section's table for session resolution (see the note under it).
 
 ---
 *Phase: 28-wait-reply-protocol-delivery-queue*
