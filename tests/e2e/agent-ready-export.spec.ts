@@ -896,7 +896,7 @@ test('a real conversation session answered through the real wait and reply comma
     expect(markdown).toContain('Message 2 — agent at');
     expect(markdown).toContain('## Unanswered at Finish');
     expect(markdown).toContain(`\`${unansweredCommentId}\``);
-    expect(markdown).not.toContain(`\`${answeredCommentId}\` at`);
+    expect(markdown).not.toContain(`\`${answeredCommentId}\`:`);
 
     closeAttachedCliFiles(running);
     closed = true;

@@ -73,7 +73,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
   const uncommitted = 'uncommitted' in document;
   const lines: string[] = [`# ${RENAME_MAP.displayName} Export`, ''];
 
-  if ('patch' in document) {
+  if (exactPatch) {
     lines.push(
       '## Exact patch',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -105,7 +105,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
         }
       }
     }
-  } else if ('standalone' in document) {
+  } else if (standalone) {
     lines.push(
       '## Standalone files',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -145,7 +145,7 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
         appendFencedData(lines, 'Changed path:', driftPath.utf8 ?? driftPath.bytesBase64url);
       }
     }
-  } else if ('uncommitted' in document) {
+  } else if (uncommitted) {
     lines.push(
       '## Uncommitted scope',
       `Accepted draft revision: ${document.acceptedDraftRevision}`,
@@ -253,10 +253,20 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
   // every comment, open or resolved, holding at least one developer message (the comment
   // itself, counted as message 1, or a developer reply) the agent never received or never
   // answered; derived from the document at render time, never a stored count.
+  // CR-01 (30-REVIEW): the file path is attacker-controllable — any name a file on the
+  // reviewed branch can carry, backticks, newlines and control bytes included — so it goes
+  // through `appendFencedData`'s dynamic-length fence, exactly like every other path this
+  // renderer emits, and is never interpolated into an inline span. Fencing (rather than an
+  // escaped inline span) also keeps the path byte-identical to the one the "Open actionable
+  // requests" section already prints for the same file, so the applying agent never sees two
+  // spellings of one path. Entries are grouped under their file's single path block, mirroring
+  // that section's "path, then its comments" shape. `comment.id` is schema-constrained to
+  // `comment_<uuid>` (CommentIdSchema), so it carries no Markdown structure and stays inline.
   if (document.schemaVersion === 7) {
     lines.push('', '## Unanswered at Finish');
-    const unanswered: string[] = [];
+    let unanswered = 0;
     for (const file of document.files) {
+      const entries: string[] = [];
       for (const comment of file.comments) {
         const positions: number[] = [];
         if (!comment.agent.received || !comment.agent.answered) positions.push(1);
@@ -266,17 +276,16 @@ export function renderReviewMarkdown(canonicalBytes: Uint8Array): string {
           }
         });
         if (positions.length > 0) {
-          unanswered.push(
-            `- \`${comment.id}\` at \`${file.path.utf8 ?? file.path.bytesBase64url}\`: message${positions.length > 1 ? 's' : ''} ${positions.join(', ')}`,
-          );
+          entries.push(`- \`${comment.id}\`: message${positions.length > 1 ? 's' : ''} ${positions.join(', ')}`);
         }
       }
+      if (entries.length === 0) continue;
+      unanswered += entries.length;
+      lines.push('');
+      appendFencedData(lines, 'Repository-relative path:', file.path.utf8 ?? file.path.bytesBase64url);
+      lines.push(...entries);
     }
-    if (unanswered.length === 0) {
-      lines.push('No threads are unanswered at Finish.');
-    } else {
-      lines.push(...unanswered);
-    }
+    if (unanswered === 0) lines.push('No threads are unanswered at Finish.');
   }
   lines.push(
     '',
