@@ -95,6 +95,10 @@ const WAITING_ID = 'comment_00000000-e89b-12d3-a456-426614176002';
 const NEW_REPLY_ID = 'comment_00000000-e89b-12d3-a456-426614176003';
 const UNREAD_ID = 'comment_00000000-e89b-12d3-a456-426614176004';
 const NONCONV_ID = 'comment_00000000-e89b-12d3-a456-426614176005';
+const FILTER_WAITING_A_ID = 'comment_00000000-e89b-12d3-a456-426614176006';
+const FILTER_WAITING_B_ID = 'comment_00000000-e89b-12d3-a456-426614176007';
+const FILTER_NOT_WAITING_ID = 'comment_00000000-e89b-12d3-a456-426614176008';
+const FILTER_EMPTY_ID = 'comment_00000000-e89b-12d3-a456-426614176009';
 
 function replyId(n: number): string {
   return `reply_00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -280,6 +284,14 @@ function commentsTabReply(page: Page, body: string) {
   return page.locator('.comments-tab__reply').filter({ hasText: body });
 }
 
+function liveRegion(page: Page) {
+  return page.locator('.visually-hidden[aria-live="polite"] span');
+}
+
+function waitingFilterButton(page: Page) {
+  return page.locator('.comments-tab__filter button');
+}
+
 async function expectRevealed(page: Page, commentId: string): Promise<void> {
   const thread = cardFor(page, commentId);
   await expect(thread).not.toHaveClass(/comment-thread--collapsed/);
@@ -411,8 +423,73 @@ test('a non-conversation session renders the tab exactly as today — no replies
   await expect(page.locator('.comments-tab__replies')).toHaveCount(0);
   await expect(page.locator('.comments-tab__unread-glyph')).toHaveCount(0);
   await expect(page.locator('.comments-tab__row-waiting')).toHaveCount(0);
+  await expect(page.locator('.comments-tab__filter')).toHaveCount(0);
   await expect(row).not.toContainText('New reply');
   expect(await row.getAttribute('aria-label')).toBeNull();
 
   expect(entries).toEqual([]);
+});
+
+test('the waiting filter shows its count, filters to waiting threads, restores the full list, and announces each toggle', async ({ page }) => {
+  comments = [
+    { id: FILTER_WAITING_A_ID, state: 'open', body: 'Waiting A thread.', line: 1, createdAt: commentCreatedAt, updatedAt: commentCreatedAt },
+    {
+      id: FILTER_WAITING_B_ID,
+      state: 'open',
+      body: 'Waiting B thread.',
+      line: 2,
+      createdAt: commentCreatedAt,
+      updatedAt: commentCreatedAt,
+      replies: [{ id: replyId(201), author: 'developer', body: 'ping', createdAt: replyCreatedAt }],
+    },
+    { id: FILTER_NOT_WAITING_ID, state: 'resolved', body: 'Already resolved thread.', line: 3, createdAt: commentCreatedAt, updatedAt: replyCreatedAt, resolvedAt: commentCreatedAt },
+  ];
+  await openReview(page);
+  await openCommentsTab(page);
+
+  const button = waitingFilterButton(page);
+  await expect(button).toHaveText('Waiting for agent (2)');
+  await expect(button).toBeEnabled();
+
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveClass(/ui-button--selected/);
+  await expect(commentsTabRow(page, 'Waiting A thread.')).toHaveCount(1);
+  await expect(commentsTabRow(page, 'Waiting B thread.')).toHaveCount(1);
+  await expect(commentsTabRow(page, 'Already resolved thread.')).toHaveCount(0);
+  await expect(liveRegion(page)).toHaveText('Showing threads waiting for an agent answer.');
+
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).not.toHaveClass(/ui-button--selected/);
+  await expect(commentsTabRow(page, 'Waiting A thread.')).toHaveCount(1);
+  await expect(commentsTabRow(page, 'Waiting B thread.')).toHaveCount(1);
+  await expect(commentsTabRow(page, 'Already resolved thread.')).toHaveCount(1);
+  await expect(liveRegion(page)).toHaveText('Showing all comments.');
+});
+
+test('at a count of zero the waiting filter control is still rendered and disabled', async ({ page }) => {
+  comments = [
+    { id: FILTER_NOT_WAITING_ID, state: 'resolved', body: 'Only a resolved thread.', line: 1, createdAt: commentCreatedAt, updatedAt: replyCreatedAt, resolvedAt: commentCreatedAt },
+  ];
+  await openReview(page);
+  await openCommentsTab(page);
+
+  const button = waitingFilterButton(page);
+  await expect(button).toHaveText('Waiting for agent (0)');
+  await expect(button).toBeDisabled();
+});
+
+test('a thread that stops waiting while the filter is on shows the filtered empty-state copy', async ({ page }) => {
+  comments = [{ id: FILTER_EMPTY_ID, state: 'open', body: 'Will stop waiting.', line: 1, createdAt: commentCreatedAt, updatedAt: commentCreatedAt }];
+  await openReview(page);
+  await openCommentsTab(page);
+
+  const button = waitingFilterButton(page);
+  await expect(button).toHaveText('Waiting for agent (1)');
+  await button.click();
+  await expect(commentsTabRow(page, 'Will stop waiting.')).toHaveCount(1);
+
+  addAgentReply(FILTER_EMPTY_ID);
+  await expect(page.locator('.comments-tab__empty')).toHaveText('No threads are waiting for an agent answer.', { timeout: 6_000 });
 });

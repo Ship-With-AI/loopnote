@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 
 import { fileTypeMarkFor } from '../../model/file-tree.js';
 import type { VisibleFileTreeLeaf } from '../../model/file-tree.js';
-import { projectCommentsTabFileGroups } from '../../model/comments-tab-groups.js';
+import { countWaitingRows, filterToWaitingRows, projectCommentsTabFileGroups } from '../../model/comments-tab-groups.js';
 import type { CommentsTabBucket, CommentsTabRow } from '../../model/comments-tab-groups.js';
 import { projectOrphanedCommentGroup } from '../../model/orphaned-comments.js';
 import { formatRelativeTime } from '../../model/relative-time.js';
@@ -25,10 +25,22 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   reveal: [commentId: string, fileId: string, side: WorkspaceComment['side'], line: number];
+  filterToggled: [on: boolean];
 }>();
 
 const fileGroups = computed(() => projectCommentsTabFileGroups(props.comments, props.flatFileRows));
 const orphanedGroups = computed(() => projectOrphanedCommentGroup(props.comments));
+
+// D-10/AGENT-10: session-local, resets on reload — the same disclosure-state
+// idiom as `collapsedByFileId` above, since nothing outside the tab reads it.
+const waitingFilterOn = ref(false);
+const waitingCount = computed(() => countWaitingRows(fileGroups.value));
+const visibleGroups = computed(() => (waitingFilterOn.value ? filterToWaitingRows(fileGroups.value) : fileGroups.value));
+
+function toggleWaitingFilter(): void {
+  waitingFilterOn.value = !waitingFilterOn.value;
+  emit('filterToggled', waitingFilterOn.value);
+}
 
 const ticker = useRelativeTimeTicker();
 onBeforeUnmount(() => ticker.release());
@@ -90,12 +102,26 @@ function reveal(row: CommentsTabRow, fileId: string): void {
 
 <template>
   <div class="comments-tab">
+    <div v-if="conversation" class="comments-tab__filter">
+      <button
+        type="button"
+        class="ui-button"
+        :class="{ 'ui-button--selected': waitingFilterOn }"
+        :aria-pressed="waitingFilterOn"
+        :disabled="waitingCount === 0"
+        @click="toggleWaitingFilter"
+      >Waiting for agent ({{ waitingCount }})</button>
+    </div>
+
     <p v-if="comments.length === 0" class="comments-tab__empty">
       No comments yet. Hover a line number in the diff and click +.
     </p>
+    <p v-else-if="conversation && waitingFilterOn && visibleGroups.length === 0 && orphanedGroups.length === 0" class="comments-tab__empty">
+      No threads are waiting for an agent answer.
+    </p>
 
     <ul v-else class="comments-tab__groups" role="list">
-      <li v-for="group in fileGroups" :key="group.leaf.fileId" class="comments-tab__group">
+      <li v-for="group in visibleGroups" :key="group.leaf.fileId" class="comments-tab__group">
         <div
           class="comments-tab__group-header"
           role="button"
@@ -335,5 +361,9 @@ function reveal(row: CommentsTabRow, fileId: string): void {
 .comments-tab__reply-time {
   flex: 0 0 auto;
   color: var(--text-muted);
+}
+
+.comments-tab__filter {
+  padding-block-end: var(--space-2);
 }
 </style>

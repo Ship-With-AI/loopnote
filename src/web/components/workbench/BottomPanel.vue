@@ -66,6 +66,7 @@ const emit = defineEmits<{
   reloadAttached: [];
   'update:activeTab': [tab: PanelTab];
   reveal: [commentId: string, fileId: string, side: WorkspaceComment['side'], line: number];
+  filterToggled: [on: boolean];
 }>();
 
 const reviewFailure = computed(() => props.failure !== null && props.failure.operation !== 'summary');
@@ -172,6 +173,7 @@ defineExpose({ focusActiveTab });
         :conversation="conversation"
         :unread-thread-ids="unreadThreadIds"
         @reveal="(commentId, fileId, side, line) => emit('reveal', commentId, fileId, side, line)"
+        @filter-toggled="(on) => emit('filterToggled', on)"
       />
     </div>
     <div id="panel-panel-summary" role="tabpanel" aria-labelledby="panel-tab-summary" :hidden="activeTab !== 'summary'">

@@ -2060,6 +2060,7 @@ onBeforeUnmount(() => {
           @close="closePanel"
           @update:active-tab="selectPanelTab"
           @reveal="revealCommentFromPanel"
+          @filter-toggled="(on) => announce(on ? 'Showing threads waiting for an agent answer.' : 'Showing all comments.')"
           @cancel-summary="if (!attachedMutationLocked) { reviewState?.setSummaryBuffer(reviewDraft?.canonical.summary ?? ''); refreshReviewSnapshot(); }"
           @reload-latest="reloadLatestReview"
           @save-summary="saveSummary"
