@@ -10,6 +10,10 @@ import {
   ReviewExportV4Schema,
   ReviewExportV5Schema,
   ReviewExportV6Schema,
+  ReviewExportV7RangeSchema,
+  ReviewExportV7PatchSchema,
+  ReviewExportV7UncommittedSchema,
+  ReviewExportV7StandaloneSchema,
 } from '../../src/contracts/draft.js';
 import {
   buildReviewExportV1,
@@ -18,6 +22,10 @@ import {
   buildReviewExportV4,
   buildReviewExportV5,
   buildReviewExportV6,
+  buildReviewExportV7Range,
+  buildReviewExportV7Patch,
+  buildReviewExportV7Uncommitted,
+  buildReviewExportV7Standalone,
   canonicalizeReviewExport,
   hashExportBytes,
   parseCanonicalReviewExport,
@@ -563,6 +571,152 @@ describe('ReviewExportV6 canonical contract', () => {
   });
 });
 
+describe('ReviewExportV7Range contract', () => {
+  test('carries conversation and replies while remaining a valid V2 export underneath, and rejects malformed conversation data', () => {
+    const range: RangeReviewScope = {
+      kind: 'revisions' as const,
+      requestedBase: 'main',
+      requestedHead: 'topic',
+      baseOid: oid,
+      headOid: oid,
+      pathspecs: [],
+      reviewKey: 'd'.repeat(64),
+    };
+    const delivery = { sessionId: 'session_fixture', lastCheckedAt: null, receivedMessageIds: new Set<string>() };
+    const document = buildReviewExportV7Range(rangeSnapshot(range), range, delivery, '2026-07-23T08:02:00.000Z');
+    const bytes = canonicalizeReviewExport(document);
+    expect(parseCanonicalReviewExport(bytes)).toEqual(document);
+    expect(document).toMatchObject({ schemaVersion: 7, range, conversation: { sessionId: 'session_fixture', lastCheckedAt: null } });
+
+    expect(() => ReviewExportV7RangeSchema.parse({ ...document, extra: true })).toThrow();
+
+    const { range: _range, ...withoutRange } = document as unknown as Record<string, unknown>;
+    expect(() => ReviewExportV7RangeSchema.parse({ ...withoutRange, patch: {} })).toThrow();
+
+    expect(() =>
+      ReviewExportV7RangeSchema.parse({ ...document, counts: { ...document.counts, all: document.counts.all + 1 } }),
+    ).toThrow();
+  });
+});
+
+describe('ReviewExportV7Patch contract', () => {
+  test('carries conversation and replies while remaining a valid V3 export underneath, and rejects malformed conversation data', () => {
+    const base = snapshot();
+    const patch = {
+      digest: 'e'.repeat(64),
+      validationTarget: { kind: 'repository' as const },
+      reviewKey: 'f'.repeat(64),
+      snapshot: { status: 'drifted' as const, files: [] },
+    };
+    const delivery = { sessionId: 'session_fixture', lastCheckedAt: null, receivedMessageIds: new Set<string>() };
+    const document = buildReviewExportV7Patch(
+      {
+        acceptedDraft: {
+          ...base.acceptedDraft,
+          comparison: {
+            kind: 'exact-patch',
+            digest: patch.digest,
+            validationTarget: patch.validationTarget,
+            reviewKey: patch.reviewKey,
+          },
+        },
+        commentVerification: base.commentVerification,
+      },
+      patch,
+      delivery,
+      '2026-07-23T08:02:00.000Z',
+    );
+    const bytes = canonicalizeReviewExport(document);
+    expect(parseCanonicalReviewExport(bytes)).toEqual(document);
+    expect(document).toMatchObject({ schemaVersion: 7, patch, conversation: { sessionId: 'session_fixture', lastCheckedAt: null } });
+
+    expect(() => ReviewExportV7PatchSchema.parse({ ...document, extra: true })).toThrow();
+
+    const { patch: _patch, ...withoutPatch } = document as unknown as Record<string, unknown>;
+    expect(() => ReviewExportV7PatchSchema.parse({ ...withoutPatch, standalone: {} })).toThrow();
+
+    expect(() =>
+      ReviewExportV7PatchSchema.parse({ ...document, counts: { ...document.counts, all: document.counts.all + 1 } }),
+    ).toThrow();
+  });
+});
+
+describe('ReviewExportV7Uncommitted contract', () => {
+  test('carries conversation and replies while remaining a valid V5 export underneath, and rejects malformed conversation data', () => {
+    const uncommitted = {
+      sourceKind: 'worktree' as const,
+      baseCommitOid: oid,
+      pathspecs: [],
+      reviewKey: 'e'.repeat(64),
+      snapshotChain: ['e'.repeat(64)],
+    };
+    const drift = { changed: false, paths: [] };
+    const delivery = { sessionId: 'session_fixture', lastCheckedAt: null, receivedMessageIds: new Set<string>() };
+    const document = buildReviewExportV7Uncommitted(
+      uncommittedSnapshot('worktree', oid),
+      uncommitted,
+      drift,
+      delivery,
+      '2026-10-31T08:00:00.000Z',
+    );
+    const bytes = canonicalizeReviewExport(document);
+    expect(parseCanonicalReviewExport(bytes)).toEqual(document);
+    expect(document).toMatchObject({
+      schemaVersion: 7,
+      uncommitted,
+      workingTreeChangedAfterFinalSnapshot: drift,
+      conversation: { sessionId: 'session_fixture', lastCheckedAt: null },
+    });
+
+    expect(() => ReviewExportV7UncommittedSchema.parse({ ...document, extra: true })).toThrow();
+
+    const { uncommitted: _uncommitted, ...withoutUncommitted } = document as unknown as Record<string, unknown>;
+    expect(() => ReviewExportV7UncommittedSchema.parse({ ...withoutUncommitted, standalone: {} })).toThrow();
+
+    expect(() =>
+      ReviewExportV7UncommittedSchema.parse({ ...document, counts: { ...document.counts, all: document.counts.all + 1 } }),
+    ).toThrow();
+  });
+});
+
+describe('ReviewExportV7Standalone contract', () => {
+  test('carries conversation and replies while remaining a valid V6 export underneath, and rejects malformed conversation data', () => {
+    const standalone = {
+      originalArguments: ['src/a.ts'],
+      resolvedPaths: [],
+      fileDigests: [],
+      snapshotChain: ['e'.repeat(64)],
+      reviewKey: 'e'.repeat(64),
+    };
+    const drift = { changed: true, paths: [path('src/a.ts')] };
+    const delivery = { sessionId: 'session_fixture', lastCheckedAt: null, receivedMessageIds: new Set<string>() };
+    const document = buildReviewExportV7Standalone(
+      standaloneSnapshot(),
+      standalone,
+      drift,
+      delivery,
+      '2026-10-31T08:00:00.000Z',
+    );
+    const bytes = canonicalizeReviewExport(document);
+    expect(parseCanonicalReviewExport(bytes)).toEqual(document);
+    expect(document).toMatchObject({
+      schemaVersion: 7,
+      standalone,
+      workingTreeChangedAfterFinalSnapshot: drift,
+      conversation: { sessionId: 'session_fixture', lastCheckedAt: null },
+    });
+
+    expect(() => ReviewExportV7StandaloneSchema.parse({ ...document, extra: true })).toThrow();
+
+    const { standalone: _standalone, ...withoutStandalone } = document as unknown as Record<string, unknown>;
+    expect(() => ReviewExportV7StandaloneSchema.parse({ ...withoutStandalone, patch: {} })).toThrow();
+
+    expect(() =>
+      ReviewExportV7StandaloneSchema.parse({ ...document, counts: { ...document.counts, all: document.counts.all + 1 } }),
+    ).toThrow();
+  });
+});
+
 test('V1-V4 regression: all pre-existing review-export fixtures still parse and serialize unchanged', () => {
   const decoder = new TextDecoder();
 
@@ -669,4 +823,50 @@ test('V1-V4 regression: all pre-existing review-export fixtures still parse and 
   );
   expect(decoder.decode(canonicalizeReviewExport(v6))).toMatchSnapshot('v6');
   expect(ReviewExportV6Schema.parse(v6)).toEqual(v6);
+
+  const delivery = { sessionId: 'session_fixture', lastCheckedAt: null, receivedMessageIds: new Set<string>() };
+
+  const v7Range = buildReviewExportV7Range(rangeSnapshot(range), range, delivery, '2026-07-23T08:02:00.000Z');
+  expect(decoder.decode(canonicalizeReviewExport(v7Range))).toMatchSnapshot('v7-range');
+  expect(ReviewExportV7RangeSchema.parse(v7Range)).toEqual(v7Range);
+
+  const v7Patch = buildReviewExportV7Patch(
+    {
+      acceptedDraft: {
+        ...base.acceptedDraft,
+        comparison: {
+          kind: 'exact-patch',
+          digest: patch.digest,
+          validationTarget: patch.validationTarget,
+          reviewKey: patch.reviewKey,
+        },
+      },
+      commentVerification: base.commentVerification,
+    },
+    patch,
+    delivery,
+    '2026-07-23T08:02:00.000Z',
+  );
+  expect(decoder.decode(canonicalizeReviewExport(v7Patch))).toMatchSnapshot('v7-patch');
+  expect(ReviewExportV7PatchSchema.parse(v7Patch)).toEqual(v7Patch);
+
+  const v7Uncommitted = buildReviewExportV7Uncommitted(
+    uncommittedSnapshot('staged', oid),
+    uncommittedScope,
+    { changed: false, paths: [] },
+    delivery,
+    '2026-07-23T08:02:00.000Z',
+  );
+  expect(decoder.decode(canonicalizeReviewExport(v7Uncommitted))).toMatchSnapshot('v7-uncommitted');
+  expect(ReviewExportV7UncommittedSchema.parse(v7Uncommitted)).toEqual(v7Uncommitted);
+
+  const v7Standalone = buildReviewExportV7Standalone(
+    standaloneSnapshot(),
+    standaloneScopeV6,
+    { changed: false, paths: [] },
+    delivery,
+    '2026-07-23T08:02:00.000Z',
+  );
+  expect(decoder.decode(canonicalizeReviewExport(v7Standalone))).toMatchSnapshot('v7-standalone');
+  expect(ReviewExportV7StandaloneSchema.parse(v7Standalone)).toEqual(v7Standalone);
 });

@@ -11,7 +11,11 @@ import {
   ReviewExportV4Schema,
   ReviewExportV5Schema,
   ReviewExportV6Schema,
+  ReviewExportV7Schema,
   ReviewExportV7RangeSchema,
+  ReviewExportV7PatchSchema,
+  ReviewExportV7UncommittedSchema,
+  ReviewExportV7StandaloneSchema,
   orderReviewExportComments,
   orderUtf16CodeUnits,
   type AnchorVerificationDto,
@@ -26,6 +30,10 @@ import {
   type ReviewExportV5,
   type ReviewExportV6,
   type ReviewExportV7Range,
+  type ReviewExportV7Patch,
+  type ReviewExportV7Uncommitted,
+  type ReviewExportV7Standalone,
+  type ReviewExportCommentV1,
   type StandaloneExportScope,
   type UncommittedExportScope,
   type WorkingTreeDriftFlag,
@@ -39,6 +47,9 @@ export type {
   ReviewExportV5,
   ReviewExportV6,
   ReviewExportV7Range,
+  ReviewExportV7Patch,
+  ReviewExportV7Uncommitted,
+  ReviewExportV7Standalone,
 } from '../contracts/draft.js';
 import type { RangeReviewScope } from '../contracts/comparison.js';
 import { orderExactPaths } from '../domain/path-bytes.js';
@@ -390,21 +401,21 @@ function answeredAfter(replies: readonly DraftReply[], index: number): boolean {
   return false;
 }
 
-// D-02: delegates the shared field assembly to buildReviewExportV2, then layers the
-// conversation metadata and, per comment, the ordered replies and each developer-authored
-// message's delivery state (D-03). The accepted draft's own replies[] (never the V2 builder's
-// stripped comments) is the source of reply bodies/authors/timestamps.
-export function buildReviewExportV7Range(
-  snapshot: AcceptedReviewSnapshotV1,
-  range: RangeReviewScope,
+// D-02/D-03: shared by all four V7 builders below — the conversation metadata and the
+// per-comment replies/agent-delivery-state layering happen in exactly one place, so a later
+// delivery field lands in all four scopes rather than three of them (the builder-side mirror
+// of the schema-side `stripConversationFields` helper in contracts/draft.ts, T-30-15). Each V7
+// builder delegates field assembly to its matching V2/V3/V5/V6 counterpart, then calls this
+// with that result's `files` and the accepted draft's own `replies[]` — never the
+// counterpart's stripped comments, which carry no reply bodies.
+function layerConversation<F extends { readonly comments: readonly ReviewExportCommentV1[] }>(
+  files: readonly F[],
+  acceptedDraft: ReviewDraftV1,
   delivery: ConversationDeliveryInput,
-  exportedAt: string,
-): ReviewExportV7Range {
-  const versionTwo = buildReviewExportV2(snapshot, range, exportedAt);
-  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
-  const repliesByCommentId = new Map(draft.comments.map((comment) => [comment.id, comment.replies ?? []]));
-  const files = versionTwo.files.map((file) => ({
-    path: file.path,
+) {
+  const repliesByCommentId = new Map(acceptedDraft.comments.map((comment) => [comment.id, comment.replies ?? []]));
+  const layeredFiles = files.map((file) => ({
+    ...file,
     comments: file.comments.map((comment) => {
       const replies = repliesByCommentId.get(comment.id) ?? [];
       return {
@@ -422,12 +433,68 @@ export function buildReviewExportV7Range(
       };
     }),
   }));
-  return ReviewExportV7RangeSchema.parse({
-    ...versionTwo,
-    schemaVersion: 7,
+  return {
     conversation: { sessionId: delivery.sessionId, lastCheckedAt: delivery.lastCheckedAt },
-    files,
-  });
+    files: layeredFiles,
+  };
+}
+
+// D-02: delegates the shared field assembly to buildReviewExportV2, then layers conversation
+// metadata and per-comment replies/delivery state via the shared `layerConversation` helper.
+export function buildReviewExportV7Range(
+  snapshot: AcceptedReviewSnapshotV1,
+  range: RangeReviewScope,
+  delivery: ConversationDeliveryInput,
+  exportedAt: string,
+): ReviewExportV7Range {
+  const versionTwo = buildReviewExportV2(snapshot, range, exportedAt);
+  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
+  const { conversation, files } = layerConversation(versionTwo.files, draft, delivery);
+  return ReviewExportV7RangeSchema.parse({ ...versionTwo, schemaVersion: 7, conversation, files });
+}
+
+// D-02: delegates the shared field assembly to buildReviewExportV3, then layers conversation
+// metadata and per-comment replies/delivery state the same way the range builder does.
+export function buildReviewExportV7Patch(
+  snapshot: AcceptedExactPatchReviewSnapshot,
+  patch: ExactPatchExportScope,
+  delivery: ConversationDeliveryInput,
+  exportedAt: string,
+): ReviewExportV7Patch {
+  const versionThree = buildReviewExportV3(snapshot, patch, exportedAt);
+  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
+  const { conversation, files } = layerConversation(versionThree.files, draft, delivery);
+  return ReviewExportV7PatchSchema.parse({ ...versionThree, schemaVersion: 7, conversation, files });
+}
+
+// D-02: delegates the shared field assembly to buildReviewExportV5, then layers conversation
+// metadata and per-comment replies/delivery state the same way the range builder does.
+export function buildReviewExportV7Uncommitted(
+  snapshot: AcceptedUncommittedReviewSnapshot,
+  uncommitted: UncommittedExportScope,
+  drift: WorkingTreeDriftFlag,
+  delivery: ConversationDeliveryInput,
+  exportedAt: string,
+): ReviewExportV7Uncommitted {
+  const versionFive = buildReviewExportV5(snapshot, uncommitted, drift, exportedAt);
+  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
+  const { conversation, files } = layerConversation(versionFive.files, draft, delivery);
+  return ReviewExportV7UncommittedSchema.parse({ ...versionFive, schemaVersion: 7, conversation, files });
+}
+
+// D-02: delegates the shared field assembly to buildReviewExportV6, then layers conversation
+// metadata and per-comment replies/delivery state the same way the range builder does.
+export function buildReviewExportV7Standalone(
+  snapshot: AcceptedStandaloneReviewSnapshot,
+  standalone: StandaloneExportScope,
+  drift: WorkingTreeDriftFlag,
+  delivery: ConversationDeliveryInput,
+  exportedAt: string,
+): ReviewExportV7Standalone {
+  const versionSix = buildReviewExportV6(snapshot, standalone, drift, exportedAt);
+  const draft = ReviewDraftV1Schema.parse(snapshot.acceptedDraft);
+  const { conversation, files } = layerConversation(versionSix.files, draft, delivery);
+  return ReviewExportV7StandaloneSchema.parse({ ...versionSix, schemaVersion: 7, conversation, files });
 }
 
 export function canonicalizeReviewExport(document: unknown): Uint8Array {
@@ -455,7 +522,12 @@ function zodParseReviewExport(document: unknown): ReviewExport {
   if (document.schemaVersion === 4) return ReviewExportV4Schema.parse(document);
   if (document.schemaVersion === 5) return ReviewExportV5Schema.parse(document);
   if (document.schemaVersion === 6) return ReviewExportV6Schema.parse(document);
-  if (document.schemaVersion === 7) return ReviewExportV7RangeSchema.parse(document);
+  // D-02: the public `ReviewExport` type stays `ReviewExportV7Range`-shaped for `schemaVersion
+  // === 7` (see contracts/draft.ts) so render-review-markdown.ts's existing narrowing keeps
+  // type-checking; this cast only affects that declared shape, never runtime validation —
+  // `ReviewExportV7Schema.parse` above already rejects a document that is not one of the four
+  // valid V7 scopes before this line runs.
+  if (document.schemaVersion === 7) return ReviewExportV7Schema.parse(document) as unknown as ReviewExport;
   throw new TypeError('Export schema version unsupported.');
 }
 

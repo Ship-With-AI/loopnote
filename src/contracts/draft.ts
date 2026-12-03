@@ -756,11 +756,31 @@ export const ConversationMetadataSchema = z
   })
   .readonly();
 
-// D-02: V7 is parameterized by the same four scope shapes as V1-V6. This plan (30-01) ships
-// only the range arm; 30-04 adds the patch/uncommitted/standalone siblings the same way.
-// Validation strips `conversation` and each comment's `replies`/`agent`, then delegates to
-// ReviewExportV2Schema — a document whose stripped form is not a valid V2 export is rejected,
-// so no V7-only field can weaken an invariant V2 already asserts (T-30-01).
+type ExportFile = z.infer<typeof ExportFileSchema>;
+type ExportConversationFile = z.infer<typeof ExportConversationFileSchema>;
+
+// D-02/T-30-15: shared by all four V7 refinements below — stripping `conversation` and each
+// comment's `replies`/`agent` must happen in exactly one place, or a later V7 field could be
+// stripped in three refinements and forgotten in the fourth, silently weakening that scope's
+// own prior-version invariant.
+function stripConversationFields<T extends { conversation: ConversationMetadata; files: readonly ExportConversationFile[] }>(
+  document: T,
+): Omit<T, 'conversation' | 'files'> & { files: readonly ExportFile[] } {
+  const { conversation: _conversation, files, ...rest } = document;
+  const strippedFiles: readonly ExportFile[] = files.map((file) => ({
+    path: file.path,
+    comments: file.comments.map(({ replies: _replies, agent: _agent, ...comment }) => comment),
+  }));
+  return { ...rest, files: strippedFiles } as Omit<T, 'conversation' | 'files'> & { files: readonly ExportFile[] };
+}
+
+// D-02: V7 is parameterized by the same four scope shapes as V1-V6 (range/exact-patch/
+// uncommitted/standalone). Each scope's V7 schema carries the conversation metadata member,
+// files whose comments use the V7 comment schema (ordered replies + per-message delivery
+// state), and a refinement that strips those conversation-only fields via
+// `stripConversationFields` and delegates to that scope's own prior-version schema — a
+// document whose stripped form is not a valid prior-version export is rejected, so no V7-only
+// field can weaken an invariant the prior version already asserts (T-30-01).
 export const ReviewExportV7RangeSchema = z
   .strictObject({
     schemaVersion: z.literal(7),
@@ -790,16 +810,78 @@ export const ReviewExportV7RangeSchema = z
     range: RangeReviewScopeSchema,
   })
   .superRefine((document, context) => {
-    const { conversation: _conversation, files, ...rest } = document;
-    const strippedFiles = files.map((file) => ({
-      path: file.path,
-      comments: file.comments.map(({ replies: _replies, agent: _agent, ...comment }) => comment),
-    }));
-    const feedback = ReviewExportV2Schema.safeParse({ ...rest, files: strippedFiles, schemaVersion: 2 });
+    const feedback = ReviewExportV2Schema.safeParse({ ...stripConversationFields(document), schemaVersion: 2 });
     if (!feedback.success) {
       context.addIssue({ code: 'custom', message: 'Version 7 range export must retain a valid version 2 export shape once conversation data is stripped.' });
     }
   })
+  .readonly();
+
+export const ReviewExportV7PatchSchema = z
+  .strictObject({
+    schemaVersion: z.literal(7),
+    kind: z.literal(`${RENAME_MAP.kindPrefix}/export`),
+    exportedAt: z.string().datetime(),
+    acceptedDraftRevision: RevisionSchema,
+    conversation: ConversationMetadataSchema,
+    patch: ExactPatchExportScopeSchema,
+    summary: z.strictObject({ markdown: ExportStringSchema.min(1).nullable() }).readonly(),
+    files: z.array(ExportConversationFileSchema).readonly(),
+    counts: ExportCountsSchema,
+  })
+  .superRefine((document, context) => {
+    const feedback = ReviewExportV3Schema.safeParse({ ...stripConversationFields(document), schemaVersion: 3 });
+    if (!feedback.success) {
+      context.addIssue({ code: 'custom', message: 'Version 7 exact patch export must retain a valid version 3 export shape once conversation data is stripped.' });
+    }
+  })
+  .readonly();
+
+export const ReviewExportV7UncommittedSchema = z
+  .strictObject({
+    schemaVersion: z.literal(7),
+    kind: z.literal(`${RENAME_MAP.kindPrefix}/export`),
+    exportedAt: z.string().datetime(),
+    acceptedDraftRevision: RevisionSchema,
+    conversation: ConversationMetadataSchema,
+    uncommitted: UncommittedExportScopeSchema,
+    workingTreeChangedAfterFinalSnapshot: WorkingTreeDriftFlagSchema,
+    summary: z.strictObject({ markdown: ExportStringSchema.min(1).nullable() }).readonly(),
+    files: z.array(ExportConversationFileSchema).readonly(),
+    counts: ExportCountsSchema,
+  })
+  .superRefine((document, context) => {
+    const feedback = ReviewExportV5Schema.safeParse({ ...stripConversationFields(document), schemaVersion: 5 });
+    if (!feedback.success) {
+      context.addIssue({ code: 'custom', message: 'Version 7 uncommitted export must retain a valid version 5 export shape once conversation data is stripped.' });
+    }
+  })
+  .readonly();
+
+export const ReviewExportV7StandaloneSchema = z
+  .strictObject({
+    schemaVersion: z.literal(7),
+    kind: z.literal(`${RENAME_MAP.kindPrefix}/export`),
+    exportedAt: z.string().datetime(),
+    acceptedDraftRevision: RevisionSchema,
+    conversation: ConversationMetadataSchema,
+    standalone: StandaloneExportScopeSchema,
+    workingTreeChangedAfterFinalSnapshot: WorkingTreeDriftFlagSchema,
+    summary: z.strictObject({ markdown: ExportStringSchema.min(1).nullable() }).readonly(),
+    files: z.array(ExportConversationFileSchema).readonly(),
+    counts: ExportCountsSchema,
+  })
+  .superRefine((document, context) => {
+    const feedback = ReviewExportV6Schema.safeParse({ ...stripConversationFields(document), schemaVersion: 6 });
+    if (!feedback.success) {
+      context.addIssue({ code: 'custom', message: 'Version 7 standalone export must retain a valid version 6 export shape once conversation data is stripped.' });
+    }
+  })
+  .readonly();
+
+// D-02: the four-member V7 union `zodParseReviewExport` dispatches `schemaVersion === 7` against.
+export const ReviewExportV7Schema = z
+  .union([ReviewExportV7RangeSchema, ReviewExportV7PatchSchema, ReviewExportV7UncommittedSchema, ReviewExportV7StandaloneSchema])
   .readonly();
 
 export const DraftMutationSchema = z
@@ -823,7 +905,16 @@ export type ReviewExportV4 = z.infer<typeof ReviewExportV4Schema>;
 export type ReviewExportV5 = z.infer<typeof ReviewExportV5Schema>;
 export type ReviewExportV6 = z.infer<typeof ReviewExportV6Schema>;
 export type ReviewExportV7Range = z.infer<typeof ReviewExportV7RangeSchema>;
+export type ReviewExportV7Patch = z.infer<typeof ReviewExportV7PatchSchema>;
+export type ReviewExportV7Uncommitted = z.infer<typeof ReviewExportV7UncommittedSchema>;
+export type ReviewExportV7Standalone = z.infer<typeof ReviewExportV7StandaloneSchema>;
+export type ReviewExportV7 = z.infer<typeof ReviewExportV7Schema>;
 export type ConversationMetadata = z.infer<typeof ConversationMetadataSchema>;
+// Deliberately `ReviewExportV7Range`, not the four-member `ReviewExportV7` union: render-
+// review-markdown.ts narrows `schemaVersion === 7` to range-only fields (comparison/drift/
+// range) and is untouched by this plan (30-05 widens that consumer). The full four-scope
+// parse/round-trip is validated by `ReviewExportV7Schema` in review-export.ts, which casts its
+// result back down to this public type at the one boundary that needs it.
 export type ReviewExport = ReviewExportV1 | ReviewExportV2 | ReviewExportV3 | ReviewExportV4 | ReviewExportV5 | ReviewExportV6 | ReviewExportV7Range;
 export type ExactPatchExportScope = z.infer<typeof ExactPatchExportScopeSchema>;
 export type StandaloneExportScope = z.infer<typeof StandaloneExportScopeSchema>;
