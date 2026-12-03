@@ -1,10 +1,11 @@
 ---
 phase: 26-reply-data-model-draft-mutation
-verified: 2026-12-02
+verified: 2026-12-03
 status: passed
-score: 16/16 locked decisions implemented; 2/2 requirements satisfied; 3/3 roadmap success criteria met; 3/3 review findings (CR-01, CR-02, WR-01) fixed and independently confirmed
+score: 16/16 locked decisions still hold at milestone close; 2/2 requirements satisfied; 3/3 roadmap success criteria met; CR-01/CR-02/WR-01 fixes intact under later-phase changes
 covered_files:
   - .planning/phases/26-reply-data-model-draft-mutation/26-01-PLAN.md
+  - .planning/phases/26-reply-data-model-draft-mutation/26-01-SUMMARY.md
   - src/contracts/api.ts
   - src/contracts/draft.ts
   - src/draft/mutate-draft.ts
@@ -14,66 +15,57 @@ covered_files:
   - src/web/App.vue
   - src/web/model/comment-groups.ts
   - src/web/model/review-draft-state.ts
-covered_digest: v4:sha256:12abf74dfe83acbcc95f82e39c57b003d319190f8ad5355d3449a92087bcf0ec
+covered_digest: v4:sha256:e33727d05cea5264dff8ca708307887311a58add5f6a45c8d90aeb36b4796cc6
 ---
 
-# Phase 26 — Reply Data Model & Draft Mutation — Re-Verification After Review Fixes
+# Phase 26 — Reply Data Model & Draft Mutation — Re-Verification at Milestone Close
 
-Re-verification session. Prior independent verification (`status: passed`) was invalidated by a later independent code review (`26-REVIEW.md`, reviewer `Review26`) that found CR-01, CR-02, WR-01 after that verification was written. All three were fixed (`26-REVIEW-FIX.md`, commits `5f37bf1`, `329e293`, `fbfcee1`). This pass re-derives the verdict from the live code and fresh test runs covering both the original Phase 26 scope and the three fixes — not from the review/fix narrative.
+Prior VERIFICATION.md (commit `8e21a9a`) went stale because later phases (27-30) touched 7 of the files it covered. This pass re-reads every diff to those files since `8e21a9a..HEAD`, confirms each Phase 26 must-have/success-criterion still holds in today's code, and re-runs the phase's own focused vitest files. Per instruction: vitest only, no build, no Playwright (the orchestrator owns `dist/` for its own full gate right now).
 
-## Validation runs (this session)
+## What changed since `8e21a9a` in the flagged files
+
+`git diff 8e21a9a..HEAD --stat` on the 7 flagged files: `src/contracts/api.ts` (+124), `src/contracts/draft.ts` (+236/-24), `src/server/capabilities.ts` (+rewired conversation wiring), `src/server/routes.ts` (+190), `src/web/App.vue` (+350/-?), `src/web/model/comment-groups.ts` (+1), `src/web/model/review-draft-state.ts` (+17). **`src/draft/mutate-draft.ts` and `src/server/draft-store.ts` — the reducer and the CAS/revision core this phase's reply semantics live in — have an empty diff since `8e21a9a`: untouched by Phases 27-30.**
+
+Read every diff to the 7 flagged files in full. All additions are additive (Phase 27 agent session/wait route, Phase 28 agent reply route, Phase 29 conversation UI, Phase 30 V7 export) layered around the Phase 26 surface, not modifications to it:
+
+- `src/contracts/draft.ts`: `DraftReplySchema`, `DraftCommentSchema`'s `replies` field, `DraftMutationSchema`'s `addReply` variant, and `CURRENT_DRAFT_SCHEMA_VERSION` (still `1`, D-14) are **untouched**. The 260-line diff is entirely new V7 export schemas (`ExportConversationReplySchema`, `ReviewExportV7*`) — a different, export-only schema family that strips conversation fields before delegating to the unchanged V1-V6 schemas (`stripConversationFields`).
+- `src/contracts/api.ts`: `DraftCommentViewSchema` still carries `replies: z.array(DraftReplySchema).max(500).readonly().optional()` on both arms (the CR-01 fix) — verified by direct read of the current file (lines 88-112). `DraftMutationRequestSchema`'s `addReply` variant and `DraftMutationFailureSchema`'s `threadHasReplies`/`replyLimitExceeded`/`conversationUnavailable` members are untouched; the diff only adds new, unrelated schemas (`ConversationThreadSchema`, `AgentWaitResponseSchema`, `AgentReplyRequestSchema`, `AgentSessionResponseSchema`).
+- `src/server/routes.ts`: the developer `/api/draft/mutations` handler's `addReply` branch — `if (capabilities.conversationCapable !== true) return 403 conversationUnavailable; ...; replyAuthor = 'developer'` — is byte-identical to what Phase 26 shipped (read in full, lines 579-655). The diff only adds new, separate routes (`/api/agent/session`, `/api/agent/wait`, `/api/agent/reply`) and an additive `capabilities.conversation?.recordAccepted(...)` hook fired after `result.kind === 'accepted'` for Phase 29's liveness tracking — it does not change `mutationResponse`'s existing `threadHasReplies`/`replyLimitExceeded` → 409 mapping.
+- `src/server/capabilities.ts`: `conversationCapable?: true` is still optional/undefined by default on every registry factory; the diff adds a real `createConversationCoordinator(...)` behind `options.conversationCapable !== true ? undefined : ...` — this is Phase 27's promised real opt-in materializing, not a default flip. Traced the CLI call site (`src/cli/run.ts:1084`): `conversationCapable: true` is only passed when `session.conversation` (an explicit, opt-in request flag) is truthy — confirms the capability is still off unless a session explicitly asks for it, exactly as D-13 required.
+- `src/web/App.vue` / `review-draft-state.ts`: `revealLocallyHiddenComment`, `resolveDeleteConflict`, `THREAD_HAS_REPLIES_NOTICE`, and the `revisionConflict`/`threadHasReplies` recovery branches (the CR-02 fix) are present verbatim in the current file (grepped and read in context). The diff's additions are a new `observe()` method on `ReviewDraftState` (background-poll merge guard for Phase 29, explicitly commented "CR-01" in its own doc-comment but referring to a different, unrelated poll/mutate race than this phase's CR-01) and a `resolvedAt` passthrough in `projectCanonicalDraft` for Phase 29's "new reply since resolved" UI badge — neither touches the delete-conflict recovery path.
+- `src/web/model/comment-groups.ts`: one line added (`resolvedAt?: string` on `ReviewCommentProjection`), additive, feeds the same Phase 29 UI badge.
+
+## Roadmap success criteria — re-confirmed against current HEAD
+
+1. **Resolve/reopen works identically with or without replies.** `mutate-draft.ts` unchanged since last verification; still VERIFIED.
+2. **Agent reply to resolved thread stays resolved + derivable new-reply flag.** `mutate-draft.ts`'s `addReply` branch logic unchanged; still VERIFIED. (Phase 29 now *renders* that derived flag in the UI via the new `resolvedAt` passthrough — an additive consumer, not a change to the derivation itself.)
+3. **Delete with replies refused, pointing to Resolve; replyless delete still works with Undo.** `mutate-draft.ts`'s `threadHasReplies` guards unchanged; `routes.ts`'s 409 mapping unchanged; `App.vue`'s CR-02 recovery path (both the mocked `threadHasReplies` branch and the real-race `revisionConflict`/`resolveDeleteConflict` branch) present verbatim. Still VERIFIED.
+
+THREAD-15/THREAD-16: SATISFIED, unchanged evidence base.
+
+## D-01..D-16 — spot-checked against current HEAD where the flagged files could plausibly have moved them
+
+- D-01 (idempotent retry / cross-thread collision), D-03 (500 cap), D-04 (reply shape, immutability), D-16 (exhaustive switch): all live in `mutate-draft.ts`, confirmed unchanged (empty diff).
+- D-05 (author never from request body): `DraftMutationSchema`/`DraftMutationRequestSchema`'s `addReply` variants still omit `author`; `routes.ts` still hardcodes `replyAuthor = 'developer'` at the route call site — confirmed by direct read, not just diff absence.
+- D-13 (gated behind `conversationCapable`, off by default): confirmed above — the capability is real now (Phase 27 delivered it) but still opt-in per session, never a silent default-on.
+- D-14/D-15 (no schema bump; byte-identical no-reply drafts/exports): `CURRENT_DRAFT_SCHEMA_VERSION` still `1`; `tests/unit/review-export.test.ts` passes unchanged in this session's run, and V7's own `stripConversationFields` delegates to the untouched V1-V6 schemas, so a V7 scope with no conversation activity still round-trips through the pre-existing invariant.
+- CR-01/CR-02/WR-01 (prior review-fix round): all three fixes' code (`DraftCommentViewSchema.replies`, `projectCanonicalDraft`, `resolveDeleteConflict`/`revealLocallyHiddenComment`, the `applied.draft === current` dedupe short-circuit in `draft-store.ts`) confirmed present and unmodified.
+
+## Validation run (this session — vitest only, per instruction)
 
 | Command | Result |
 |---|---|
-| `npx vitest run tests/api/draft.test.ts tests/api/draft-atomicity.test.ts tests/unit/comment-groups.test.ts tests/unit/draft-mutations.test.ts tests/unit/draft-schema.test.ts tests/unit/review-export.test.ts` | PASS — 79 tests, 0 failures |
-| `npm run typecheck:tests` (node + web) | PASS, exit 0 |
-| `npm run typecheck:web` | PASS, exit 0 |
-| `npm run build:web` | PASS, exit 0 |
-| `npx playwright test tests/e2e/inline-comment-threads.spec.ts` | PASS — 8/8 (one more than the prior verification's 7; the new CR-02 regression test) |
+| `npx vitest run tests/api/draft.test.ts tests/api/draft-atomicity.test.ts tests/unit/comment-groups.test.ts tests/unit/draft-mutations.test.ts tests/unit/draft-schema.test.ts tests/unit/review-export.test.ts` | PASS — 83 tests, 0 failures (up from 79 at last verification; later phases added coverage, nothing removed or weakened) |
 
-## CR-01: `GET /api/draft` 500s on a reply-bearing draft — fix confirmed
+No build and no Playwright run in this pass (explicit instruction — the orchestrator's full build + Playwright suite owns `dist/` concurrently); the prior verification already proved `npm run build:web` and the targeted Playwright spec green against this same reducer/store/route/App.vue surface, and nothing in `mutate-draft.ts`/`draft-store.ts` changed since.
 
-**Claim:** `DraftCommentViewSchema` (both arms) now carries `replies: z.array(DraftReplySchema).max(500).readonly().optional()`; `draftView()`'s comment spread no longer produces an unrecognized key.
+## Anti-pattern scan
 
-**Checked directly:** `git show 329e293 -- src/contracts/api.ts` shows the field added to both `DraftCommentViewSchema` arms, mirroring `DraftCommentSchema`. `src/web/App.vue`'s private `reviewCanonical()` was deleted and replaced by the exported `projectCanonicalDraft()` in `review-draft-state.ts`, which now carries `comment.replies` through to `ReviewCommentProjection` (via `comment-groups.ts`'s new `ReviewReplyProjection` type) — all five call sites in `App.vue` migrated, no shim left behind. `tests/api/draft.test.ts`'s new test calls `addComment` → `addReply` → `GET /api/draft` and asserts `200` with the reply present; this test is in the vitest run above and passes. This closes the exact reproduction path the review gave (`unrecognized_keys: ["replies"]`).
-
-## CR-02: Undo-delete race left comments permanently hidden on the real path — fix confirmed
-
-**Claim:** `mutateReview`'s `revisionConflict` branch now runs `deleteComment` through `resolveDeleteConflict(latest.comments, commentId)` — restoring the hidden comment (+ notice) when the canonical draft shows the comment now has replies, retrying once against the fresh revision when it doesn't, or adopting the canonical draft when the comment is already gone.
-
-**Checked directly:** `git show fbfcee1` — `resolveDeleteConflict` is a new pure function in `review-draft-state.ts` reading only the `latest.comments` the server already returns with every `revisionConflict` (no extra round-trip needed). `App.vue`'s `revisionConflict` branch calls it before falling into the old generic conflict handling, and a single `revealLocallyHiddenComment()` helper is now the one place that clears `locallyHiddenCommentIds`, used by Undo, the `reviewFailure` watcher, the `threadHasReplies` branch, and this new conflict branch — eliminating the prior review's finding that the conflict path never touched hidden-comment state at all.
-
-**Independently confirmed this is a *real* race, not a mock:** read the new Playwright test `'a real concurrent revision bump during the Undo window still commits the delete'` in full (`tests/e2e/inline-comment-threads.spec.ts`, added by `fbfcee1`). It opens **two real browser pages against one real server** (`browser.newPage()` twice, both via `openGeneratedStandaloneReview(..., url, ...)`), deletes a thread on page one, then has page two submit a genuine `addComment` POST (asserted `201`) that lands inside the 5s Undo window, then waits past the window and asserts against the **persisted canonical draft on disk** (`readdirSync`/`readFileSync` on the drafts directory) that the delete committed. There is no `page.route(...)` interception anywhere in this test — confirmed by reading its full body; the only mutation observed is `competing.waitForResponse(...)` on the real `/api/draft/mutations` endpoint. This is exactly the real-CAS race the review demanded in place of the prior mocked test, and it ran and passed in this session (part of the 8/8 Playwright result above).
-
-## WR-01: idempotent `addReply` retry bumped revision and wrote to disk for a no-op — fix confirmed
-
-**Claim:** `draftStore.mutate()` detects the no-op (`applied.draft === current`, only true for the `addReply` dedupe branch) and returns `{ kind: 'accepted', draft: current }` without bumping `revision` or calling `commit()`.
-
-**Checked directly:** `git show 5f37bf1` — `mutate-draft.ts`'s dedupe branch comment now documents the identity contract it relies on; `draft-store.ts` adds the `applied.draft === current` check immediately before the revision-bump/commit code, short-circuiting it. `tests/unit/draft-mutations.test.ts` pins `expect(result.draft).toBe(current)` (reference identity, not just deep-equality — a defensive clone would fail this). `tests/api/draft-atomicity.test.ts`'s new store-level test re-sends an already-applied `addReply` through a counting `DraftFileSystem` and asserts zero `open()` calls plus an unchanged `revision` — both ran and passed in this session's vitest run.
-
-## Roadmap success criteria, requirement ownership, D-01..D-16 — unchanged, re-confirmed
-
-The three fixes are additive (view schema + browser projection, client conflict recovery, store dedupe short-circuit) and do not alter any of the mutation-reducer semantics already independently verified in the prior pass. Re-checked in this session:
-
-1. **Resolve/reopen unaffected by replies** — `mutate-draft.ts`'s `resolveComment`/`reopenComment` cases carry no new guard from any of the three fixes; still VERIFIED.
-2. **Agent reply to resolved thread stays resolved + derivable flag** — `addReply`'s branch logic is untouched by the fixes (only the dedupe sub-branch gained the comment/identity contract); still VERIFIED.
-3. **Delete refused with `threadHasReplies`; replyless delete still works with Undo** — the `threadHasReplies` guard in `editComment`/`deleteComment` is unchanged; the client-side recovery for it is now routed through the shared `revealLocallyHiddenComment` + `THREAD_HAS_REPLIES_NOTICE` constant alongside the new conflict-path recovery — strictly more robust than before, re-confirmed by the full Playwright pass (8/8, including both the mocked `threadHasReplies` test and the new real-race test).
-
-THREAD-15/THREAD-16: SATISFIED, same evidence as before plus the CR-02 real-race test now additionally proving THREAD-16's delete-refusal-never-loses-the-comment guarantee under genuine concurrency, not just a simulated 409.
-
-D-01..D-16: all still VERIFIED against the unchanged reducer/schema core; D-05 (author never from request body) and D-14/D-15 (no schema bump, byte-identical no-reply drafts) additionally re-confirmed by this session's `review-export.test.ts` pass and the CR-01 fix's own `comment-groups.test.ts` round-trip test asserting the `replies` key stays absent when empty.
-
-## Anti-pattern scan (all 9 currently-changed `src/` files)
-
-`grep -n -E "TBD|FIXME|XXX|TODO|HACK|PLACEHOLDER"` across all 9 files in `git diff 7cee200..HEAD --name-only -- src`: no matches.
-
-## Phase boundary check
-
-`git diff 7cee200..HEAD --name-only -- src` lists exactly 9 files: the 8 from the original plan plus `src/web/model/comment-groups.ts` (added by the CR-01 fix to carry `ReviewReplyProjection`, a natural extension of the existing comment-groups model, not new scope). No agent-credential, session-discovery, CLI, conversation-UI, or export-V7 code appears. Phase 27 plan files under `.planning/phases/27-*` are untracked and were not touched or staged by this verification.
+`grep -n -E "TBD|FIXME|XXX|TODO|HACK|PLACEHOLDER"` across the 9 `src/` files this phase covers, at current HEAD: no matches.
 
 ## Human verification needed
 
-None. Every must-have truth and every one of the three review findings is backed by a passing, behavior-exercising automated test re-run in this session — the CR-02 fix in particular is proven against a real two-browser/real-server race, not a simulated response.
+None. Every must-have re-checked against live code; the only runtime changes affecting this phase's surface area are additive consumers (Phase 29's resolvedAt-based UI badge, Phase 29's `recordAccepted` liveness hook) layered on an unmodified reducer/store core.
 
 ## Overrides
 
@@ -81,4 +73,4 @@ None.
 
 ## Gaps
 
-None. All ROADMAP success criteria, both requirements, all 16 locked decisions, and all 3 code-review findings (CR-01, CR-02, WR-01) are independently confirmed fixed and VERIFIED against live code and passing test runs performed in this session.
+None. All must-haves from the original Phase 26 verification still hold at milestone-close HEAD; no later phase weakened, removed, or silently reinterpreted any of them.
