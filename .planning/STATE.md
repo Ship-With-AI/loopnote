@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v2.3
 milestone_name: Code Conversations
-current_phase: 30
-current_phase_name: Export V7, Markdown & Skill Integration
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 30 complete — all phases complete
-last_updated: "2026-12-03T08:24:12.000Z"
+last_updated: "2026-12-03T09:49:34.753Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 30 complete
-state_head: d15ae4f334a2f7f2bacb5e8e50894acb59e80cb2
+last_activity_desc: Milestone v2.3 completed and archived
+state_head: b98454d4f18a501541faf24fc5a0814e2bca9780
 progress:
   total_phases: 5
   completed_phases: 5
   total_plans: 19
   completed_plans: 19
   percent: 100
+current_phase: 30
+current_phase_name: Export V7, Markdown & Skill Integration
 ---
 
 # Project State
@@ -29,12 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-02)
 
 ## Current Position
 
-Phase: 30 of 30 (Export V7, Markdown & Skill Integration)
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-12-03 — Phase 30 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v2.3 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-03 — Milestone v2.3 completed and archived
 
 
 ## Performance Metrics
@@ -332,6 +330,5 @@ Resume file: None
 
 ## Operator Next Steps
 
-- v2.3 Code Conversations roadmap is approved-pending; next is `/gsd:plan-phase 26` (Reply Data Model & Draft Mutation).
-- v2.1 evidence lives under `.planning/milestones/v2.1-*`; the original untracked phase `.gitkeep` remains untouched and is not an active plan.
-- npm 2.2.0 is published and verified; temporary release transports are revoked. Release-receipt updates remain local unless separately authorized for pushing.
+
+- Start the next milestone with $gsd-new-milestone

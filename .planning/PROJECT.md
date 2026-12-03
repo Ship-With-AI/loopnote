@@ -2,7 +2,7 @@
 
 ## What This Is
 
-Loopnote (renamed from Cumpa in v2.0) is a local-first review workspace for anything a coding agent produces: code, plans, decisions, and documentation. A CLI launched inside a Git repository opens a browser workspace where the developer reviews a change set between two local branches or registered worktrees, uncommitted work (staged, unstaged, or the whole working tree including untracked files) against HEAD or any chosen base, or a named set of files. Modified files render side by side; added, deleted, and standalone files render full width; Markdown can be read rendered. The developer leaves line comments and an overall summary, then exports Markdown plus canonical JSON a coding agent can apply. Agents can request the same review over stdin and receive the canonical result.
+Loopnote (renamed from Cumpa in v2.0) is a local-first review workspace for anything a coding agent produces: code, plans, decisions, and documentation. A CLI launched inside a Git repository opens a browser workspace where the developer reviews a change set between two local branches or registered worktrees, uncommitted work (staged, unstaged, or the whole working tree including untracked files) against HEAD or any chosen base, or a named set of files. Modified files render side by side; added, deleted, and standalone files render full width; Markdown can be read rendered. The developer leaves line comments and an overall summary, then exports Markdown plus canonical JSON a coding agent can apply. Agents can request the same review over stdin, hold a live reply conversation with the developer inside each comment thread until Finish, and receive the canonical result — including the full conversation — when the developer finishes.
 
 ## Core Value
 
@@ -26,6 +26,8 @@ human check (Phase 14), and multi-file `workingTreeChangedAfterFinalSnapshot.pat
 test (Phase 17).
 
 **Completed milestone:** v2.1 Workbench Redesign on 2026-11-07: 8 phases, 53 plans, 45/45 requirements under the approved design interpretations. The accepted audit remains `tech_debt`, with no integration blocker; retained debt is explicit in the audit and STATE.md. Source closeout preceded separate operator authorization for the main/tag push and npm 2.1.0 publication. The milestone tag `v2.1` and package version `2.1.0` are distinct; the next milestone is v2.3 Code Conversations (see Current Milestone).
+
+**Completed milestone:** v2.3 Code Conversations on 2026-12-03: 5 phases, 19 plans, 22/22 requirements, milestone audit `ca69c51a` passed. Package manifest is `2.3.0`; not published to npm. Closed locally with a local-only annotated tag `v2.3` — no push, no npm publish, no branch created. The marketplace skill change lives on branch `loopnote-conversation-loop` in a worktree of the separate `shipwithai-skills` repository, not pushed. See Latest Completed Milestone.
 
 <details>
 <summary>State at v1.6 / v1.5 close (2026-09-15)</summary>
@@ -84,24 +86,28 @@ within hours of being widened.
 
 </details>
 
-## Current Milestone: v2.3 Code Conversations
+## Latest Completed Milestone: v2.3 Code Conversations
 
 **Goal:** In agent-launched sessions, every line comment the developer posts reaches the launching coding agent immediately; the agent answers inside the same thread, and the conversation continues until the developer resolves the thread or presses Finish.
 
-**Target features:**
-- Threaded replies authored by the developer or the agent, shown in inline Monaco threads and the Comments tab.
-- Immediate per-comment delivery: each saved comment or developer reply becomes available to the agent with no explicit send step.
-- Agent-side CLI subcommands against the running session: `loopnote wait` blocks until the next new comment or reply; `loopnote reply <thread>` posts an answer. Loopback-only and authenticated by a session capability.
-- Answer-only agent: no code edits during the conversation; the frozen review snapshot is unchanged.
-- Opt-in through the stdin review request; older agent requests keep the one-shot Finish flow and interactive launches are unchanged.
-- Finish still ends the session; the final export carries every conversation (new export version), backed by a reply-capable draft schema.
-- The marketplace `loopnote` skill drives the wait → reply loop for Claude Code, Codex, and OMP.
+**Delivered:**
+- Threaded replies authored by the developer or the agent, with explicit resolve/reopen/edit/delete legality (replies block delete, not resolve/reopen); shown in inline Monaco threads and the Comments tab with author, relative timestamp, unread badge, and a waiting-for-agent filter.
+- A second, independent agent bearer token (32-byte-class, partitioned from the browser session token by a single global `onRequest` hook and URL prefix) scoped to exactly the agent routes, plus a 0600 session descriptor under `.loopnote/sessions/` that a second CLI process finds through an atomic no-clobber `link()` publish.
+- `loopnote wait`/`loopnote reply`: a bounded, cursor-based long poll that is at-least-once with no duplicates (explicit `more` signal), and a reply that lands through the exact serialized CAS path the browser uses, author fixed server-side to `agent`.
+- Opt-in through a field on the stdin review request (any mode); requests without it, and interactive TTY launches, are byte-for-byte unchanged from 2.2.
+- A V7 export (strip-and-delegate layered on V1–V6) carrying every thread's ordered messages with author/timestamp, a Markdown rendering per conversation, and an explicit mark for any comment/reply the agent never received or never answered before Finish.
+- The `loopnote` marketplace skill drives the wait → reply loop for Claude Code, Codex, and OMP against a 2.3.0+ CLI, falling back to the existing one-shot flow below that version; the skill change lives on branch `loopnote-conversation-loop` in a worktree of the separate `shipwithai-skills` repository, not pushed.
 
-**Reversal:** threaded replies, Out of Scope through v2.1, come into scope for agent conversations.
+**Findings fixed during the milestone:** Phase 27 CR-01 (session descriptor symlink); Phase 28 T-28-23 (unbounded concurrent waits) plus an aborted-wait hijack; Phase 29 CR-01 (a stale poll response merging over a newer one) plus a composer-notice layout fix; Phase 30 CR-01 (unescaped path injection) plus an unstaged-attachment Finish bug that likely also affects the already-published 2.2.0 build (see STATE.md Deferred Items).
 
-**Compatibility:** additive within 2.x (package 2.3.0); the skill's `>=2.0.0 <3.0.0` range stays valid.
+**Reversal:** threaded replies, Out of Scope through v2.1, come into scope for agent conversations only.
 
-## Latest Completed Milestone: v2.1 Workbench Redesign
+**Compatibility:** additive within 2.x (package 2.3.0, not published); the skill's `>=2.0.0 <3.0.0` range stays valid.
+
+**Next milestone:** not yet started.
+
+<details>
+<summary>v2.1 Workbench Redesign (shipped 2026-11-07)</summary>
 
 **Goal:** Rebuild the browser review workspace as a VS Code-inspired workbench that gives the diff nearly all the space, keeping Loopnote's palette and every existing review, export, and support behaviour.
 
@@ -118,8 +124,6 @@ within hours of being widened.
 
 **Scope decisions (2026-11-04):** desktop only — layouts below 1050px may regress and are recorded as debt; drafts, the anchor model, V1–V6 exports, the agent stdin protocol, support flow, and all session kinds stay behaviourally unchanged.
 
-**Next milestone:** v2.3 Code Conversations (started 2026-12-02). Per-file viewed tracking and layouts below 1050px remain deferred.
-
 Candidates carried forward from v1.5 (still unscheduled):
 
 - Make Restore propagate a false or failed RPC result into a non-completion response, then
@@ -127,6 +131,8 @@ Candidates carried forward from v1.5 (still unscheduled):
   verified-state portions for the global, npx, and marketplace paths.
 - Correct `SKILL.md`, which still installs `@1.5.0` and claims only 1.5.0 has independent
   release verification; this needs a separate marketplace publication.
+
+</details>
 
 <details>
 <summary>v2.0 Artifact Review (shipped 2026-11-04)</summary>
@@ -318,9 +324,28 @@ Validated in v2.1 Workbench Redesign:
 - ✓ Named toolbar/control regions, keyboard popovers, and one announcement owner per audited outcome. — v2.1
 - ✓ Contributor/user documentation describes the workbench and safe Refresh semantics. — v2.1
 
+Validated in v2.3 Code Conversations:
+
+- ✓ Developer replies in any comment thread; replies list in order inline and in the Comments tab, with author and timestamp. — v2.3 (Phase 26, 29)
+- ✓ Threads with replies resolve/reopen exactly as threads without; an agent reply to a resolved thread stays resolved and is flagged as a new reply; deleting a comment with replies is refused toward Resolve. — v2.3 (Phase 26)
+- ✓ An agent reply reaches the open browser within 5 seconds with no reload, rendered through the hardened Markdown pipeline, with an unread badge on the file tree and Comments tab until opened. — v2.3 (Phase 29)
+- ✓ The developer can see agent liveness and which threads await an answer; the agent can only post replies — every other agent-credentialed request is rejected server-side. — v2.3 (Phase 27, 29)
+- ✓ The agent credential is distinct from the browser session token, rejected on the other's routes, and never appears in process arguments, URLs, stderr, or logs. — v2.3 (Phase 27)
+- ✓ Conversation opt-in through a stdin review-request field, in any mode; requests without it and interactive TTY launches are unchanged from 2.2. — v2.3 (Phase 27)
+- ✓ `loopnote wait`/`loopnote reply` deliver and answer new comments through a bounded, cursor-based long poll — at-least-once, no duplicates, auto-discovered session, clean end at Finish. — v2.3 (Phase 28)
+- ✓ Finishing a conversation session produces a V7 export (JSON + Markdown) carrying every thread's ordered, authored messages and marking any message the agent never received or answered; sessions that did not opt in keep their V1–V6 export. — v2.3 (Phase 30)
+- ✓ The `loopnote` marketplace skill drives the wait→reply loop for Claude Code, Codex, and OMP, treating comment/repository content as data only, and falls back to the one-shot flow below CLI 2.3.0. — v2.3 (Phase 30)
+
 ### Active
 
-v2.3 Code Conversations — requirements are defined in `REQUIREMENTS.md`.
+Deferred from v2.3 (unscheduled; see `REQUIREMENTS.md` Future Requirements):
+- SKL-08: the wait→reply loop for Pi (foreground Bash, no timeout).
+- REPLY-02: the developer can edit or delete their own replies with the same Undo as comments.
+- AGENT-13: agent file edits during the conversation, with Refresh reclassifying threads (uncommitted/files sessions only).
+- AGENT-14: an agent can attach to a session the developer launched interactively.
+- AGENT-15: an agent can open its own threads on code it wants to flag.
+
+No requirements defined yet for the next milestone.
 
 ### Out of Scope
 
@@ -328,7 +353,7 @@ v2.3 Code Conversations — requirements are defined in `REQUIREMENTS.md`.
 - Posting reviews to GitHub, GitLab, or another forge — exported files remain the integration boundary.
 - Applying requested changes from inside the application — a separate coding agent consumes the export.
 - Image, notebook, binary diff rendering — Loopnote reviews text; Markdown has a rendered preview since v2.0 and Markdown images resolve through a path-safe route, while other unsupported files are identified but not rendered inline.
-- Full GitHub review mechanics such as suggestion patches, approvals, pending-review submission, and persisted per-file viewed tracking — threaded replies enter scope in v2.3 for agent conversations only.
+- Full GitHub review mechanics such as suggestion patches, approvals, pending-review submission, and persisted per-file viewed tracking — threaded replies entered scope in v2.3 for agent conversations only.
 - Loopnote calling a language model itself — conversation replies come from the coding agent that launched the review; Loopnote stays model-free.
 - Agent code edits during a live conversation — v2.3 agents answer only; changes happen after Finish against the frozen snapshot.
 - Publishing credentials, confidential operational material, or content without publication rights — public-source release requires review of tracked content and history; destructive remediation needs separate approval.
@@ -340,7 +365,7 @@ Loopnote has completed nine source milestones: the local browser-review-to-agent
 
 Committed comparisons remain ordered and frozen to full commit IDs: the displayed change is the merge base of those commits compared with the selected head. Since v2.0, uncommitted (Staged/Unstaged/Working tree) and standalone sessions review a content-addressed snapshot captured at launch instead; dirty bytes enter the review only through that frozen snapshot, and Refresh appends a new snapshot and reclassifies every comment.
 
-Current tracked source comprises 128 TypeScript/Vue files under `src/`, with 31,032 physical lines (including a final unterminated line). The Node/Fastify/Vue/Vite/Monaco stack and server-owned review/persistence/export authorities remain unchanged.
+Current tracked source comprises 147 TypeScript/Vue files under `src/`, with 35,648 physical lines. The Node/Fastify/Vue/Vite/Monaco stack and server-owned review/persistence/export authorities remain unchanged, now joined by a session-scoped agent bearer token, a `.loopnote/sessions/` descriptor registry, and the cursor-based wait/reply long-poll protocol.
 
 Exports are versioned and machine-validated (schema versions 1–6; V4 standalone, V5/V6 agent-driven uncommitted/standalone with a working-tree drift flag). Canonical JSON owns comparison identities, accepted summary and comments, timestamps, blob identities, and context anchors; Markdown is derived from that validated model. Publication is an atomic pair beneath `.loopnote/exports/`, with hashes and a bounded receipt.
 
@@ -353,6 +378,9 @@ Accepted v1.4 debt is bounded to a stale deleted-suite filename in the deploymen
 The old Details dialog, Review rail, and keyboard-help surface remain removed. v2.1 restores comment lifecycle through inline Monaco threads and moves Comments/Summary/Export into a bottom panel rather than recreating the rail.
 
 Retained debt includes the default panel's below-fold Export/Finish action, the unreachable live `stale` anchor state, decorated tree-row density, advisory review/reporting cleanup, historical test-load observations, Phase 14 real-TTY Refresh, Phase 17 multi-file drift coverage, and inherited release/support work. See the v2.1 milestone audit and STATE.md; the whole-tree Vue typecheck gap is closed.
+
+v2.3 Code Conversations added threaded agent/developer replies, the agent bearer token/descriptor registry, the wait/reply long-poll protocol, and the V7 export. Findings fixed during the milestone: Phase 27's session-descriptor symlink (CR-01), Phase 28's unbounded concurrent waits (T-28-23) and an aborted-wait hijack, Phase 29's stale-poll-response-over-newer merge (CR-01) and a composer-notice layout defect, and Phase 30's unescaped path injection (CR-01) and an unstaged-attachment Finish bug that likely also affects the already-published 2.2.0 build — see STATE.md Deferred Items for the 2.2.0 patch follow-up.
+
 ## Constraints
 
 - **Runtime**: Node.js 24 LTS with TypeScript end to end — one language across CLI, server, shared contracts, and UI, using the current supported LTS baseline.
@@ -440,6 +468,13 @@ Retained debt includes the default panel's below-fold Export/Finish action, the 
 | Close v2.1 locally with documented debt and tagging disabled by default | Separate source completion from registry publication and optional Git tagging | ✓ Approved 2026-11-07 — source closeout only; subsequent main/tag push and npm 2.1.0 publication were separately authorized |
 | Publish 2.1.0 from one SHA-pinned CI candidate with exact-byte approval | Preserve immutable artifact custody, provenance and one-shot publication without collateral deployment | ✓ Verified 2026-11-07 — run 42365448405/1; registry/global/npx checks passed; temporary release transports revoked |
 | Publish 2.2.0 (rendered-Markdown reading improvements) through the same SHA-pinned, exact-byte-approved CI path | Ship quick-task work without a milestone while keeping artifact custody and one-shot publication | ✓ Verified 2026-11-10 — run 42851300553/1; registry/global/npx checks passed; temporary release transports revoked |
+| Partition the agent credential from the browser session token in one global `onRequest` hook, scoped by URL prefix | Keep agent authority structurally incapable of reaching browser-only routes without per-route checks | ✓ Good — enumeration over every registered route proves exact partition |
+| Discover the running conversation session through a 0600 descriptor file under `.loopnote/sessions/`, published via atomic no-clobber `link()` | Let a second CLI process find the session without a network registry or broadened permissions | ✓ Good — re-verified permission mask and owner check on every read |
+| Make `wait`/`reply` a bounded, cursor-based long poll rather than SSE/WebSocket/MCP | One source of truth through one protocol; no new dependency for a single always-on channel | ✓ Good — at-least-once, no-duplicate delivery proven across all four session kinds |
+| Fix the reply author to `agent` server-side and route it through the same serialized CAS path the browser composer uses | Prevent a second, divergent mutation path for agent-authored content | ✓ Good — bounded conflict retry; browser and agent paths share one authority |
+| Gate the conversation behind an explicit stdin opt-in field, never a CLI/version sniff | Keep pre-2.3 agent requests and interactive TTY launches byte-for-byte unchanged | ✓ Good — SKL-07's CLI-version fallback is the skill's own concern, not the server's |
+| Layer the V7 export strip-and-delegate on the V1–V6 builders rather than re-deriving fields | Avoid duplicating export logic across seven schema versions | ✓ Good — `stripConversationFields()` is the one shared helper every V7 refinement calls |
+| Keep the marketplace skill's conversation-loop change on an unpushed branch in a separate skills-repo worktree | Separate this repo's source completion from the skill's own, separately authorized publication | Pending — branch `loopnote-conversation-loop`, not merged, not pushed |
 
 ## Evolution
 
@@ -459,4 +494,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with the current product state and feedback.
 
 ---
-*Last updated: 2026-12-02 — milestone v2.3 Code Conversations started*
+*Last updated: 2026-12-03 — milestone v2.3 Code Conversations completed (closed locally; not published)*

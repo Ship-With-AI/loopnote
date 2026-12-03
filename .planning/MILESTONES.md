@@ -1,5 +1,23 @@
 # Milestones
 
+## v2.3 Code Conversations (Shipped: 2026-12-03)
+
+**Phases completed:** 5 phases, 19 plans, 42 tasks
+
+**Key accomplishments:**
+- Comments now hold durable, ordered developer/agent reply threads with explicit resolve/reopen/edit/delete rules, gated off until Phase 27's conversation opt-in.
+- A second, independent 32-byte-class bearer token is now checked by the same global `onRequest` hook as the browser token, totally partitioned by URL prefix — the agent token reaches exactly `/api/agent/session` and nowhere else, proven by enumeration over every registered route.
+- A second process can now find exactly one live conversation session (or an explicit none/ambiguous outcome) by reading a 0600 descriptor under `.loopnote/sessions/`, written atomically with a no-clobber `link()` publish and re-verified on every read against a no-group-or-other-bits permission mask and an owner check, scoped to the sessions directory alone.
+- Resumed from commit `ef3fe0d`, which already carried all of Plan 03's production code (agent-token/sessionId minting, four-mode conversation threading, injectable descriptor write/remove, the conversation-only stderr line); this run's job was writing and red/green-proving the Task 2 and Task 3 tests the prior executor never added, with zero production changes required.
+- A packaged CLI spawned from a nested subdirectory with a conversation request now has its descriptor read, authenticated against, and cleaned up by a genuinely separate test process over a real loopback listener — closing the phase's last in-process-only gap for PROTO-01, AGENT-11 and AGENT-12.
+- A developer comment posted in the browser now reaches a second process's stdout as one JSON object, carrying its whole thread and a ±5-line excerpt proven to come from the same frozen bytes anchor verification reads — end to end over HTTP and across the process boundary.
+- The feed is now at-least-once with no duplicates across calls, bounded by both count and bytes with an explicit `more` signal, survives a draft-recovery revision reset, derives exactly one correctly-kinded event per developer-visible transition, and ends every in-flight wait with bytes actually on the socket at Finish — in all four session kinds.
+- `POST /api/agent/reply` answers a thread through the exact serialized CAS path the browser uses, with the author fixed to `agent` server-side and a bounded conflict retry, and `loopnote reply <thread>` lets a second process answer from stdin or a file without ever putting the answer in `argv` — closing the listen-answer-listen loop with a terminal exit status the skill can tell apart from a missing session.
+- Status-bar liveness item bound to Phase 28's `GET /api/conversation/liveness` schema, plus the real-packed-binary e2e proving a live agent reply crosses the five-second budget and renders inert under the production CSP.
+- The `loopnote` marketplace skill now opts in and drives the `wait`→`reply` loop end to end on a 2.3.0+ CLI — reading every flag, body-input route and exit status from the shipped `src/cli/agent-commands.ts`/`run.ts` rather than from design-intent documents — while staying on today's one-shot flow, byte-for-byte, below that version; all work lives on a dedicated branch in a dedicated worktree of the separate skills repository, never pushed.
+
+---
+
 ## v2.1 Workbench Redesign (Completed locally: 2026-11-07)
 
 **Delivered:** A VS Code-inspired browser workbench over the existing review/draft/export/agent authorities, including current-content Refresh with origin-owned draft safety. This is a source-milestone completion, not an npm release.
