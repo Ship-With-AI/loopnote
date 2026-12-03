@@ -312,8 +312,11 @@ test('wait delivers a comment, reply answers it, Finish ends the in-flight wait,
     expect(await lastReplyAuthor(host, browserToken, commentId)).toBe('agent');
 
     // A throwaway immediate wait captures the cursor after the reply: the agent's own reply
-    // advances the coordinator's revision without logging an event for it (D-10, D-16), so
-    // this call returns at once with an empty `events` array and the post-reply cursor.
+    // advances the coordinator's revision without logging an event for it (D-10, D-16), so a
+    // `--after` cursor taken before the reply no longer holds open. This call passes no
+    // `--after`, so it starts from cursor 0 and comes back at once on the fast path with the
+    // developer comment re-delivered (at-least-once, D-03) — only its post-reply `cursor` is
+    // used below, never its events.
     const postReplyPeek = spawnAgentChild(['wait', '--timeout', '1'], repository.nestedCwd);
     const postReplyPeekResult = await finishChild(postReplyPeek);
     expect(postReplyPeekResult.code).toBe(0);

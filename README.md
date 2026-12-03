@@ -130,6 +130,8 @@ loopnote src/example.ts docs/*.md
 
 Each file renders full-width in a single pane rather than as a two-sided diff. Full reference: [docs/usage.md](docs/usage.md#standalone-file-review).
 
+A file literally named `wait` or `reply` is shadowed by the agent subcommand of the same name: path-qualify it (`loopnote ./wait`) to review the file instead.
+
 ### Toggle Markdown rendering
 
 For Markdown files, use the **Source** and **Rendered** buttons in the file toolbar to switch between the raw text diff and a rendered preview; line comments work in either mode. Markdown opens in Rendered by default for a standalone file/glob review and for an agent `files` stdin request, and for a newly added Markdown file in an uncommitted review; a modified Markdown file in an uncommitted review, and every Markdown file in a branch/worktree or exact-patch review, open in Source by default. The per-file toggle always overrides the default for the rest of the session, and the default is never persisted.

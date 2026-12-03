@@ -58,6 +58,8 @@ For Markdown files, the file toolbar offers **Source** and **Rendered** buttons:
 
 Positional `[paths...]` arguments review named files or globs directly, rather than as a two-sided base/head comparison. Each reviewed file renders full-width in a single pane; line comments and the overall summary work the same as for a two-sided comparison.
 
+`wait` and `reply` are agent subcommands, so a bare `loopnote wait` runs the subcommand even when the current directory holds a file with that name. Path-qualify the argument (`loopnote ./wait`) to review such a file: a first argument containing a path separator never matches a subcommand name.
+
 ## Refresh and snapshot semantics
 
 An uncommitted (`--staged`, `--unstaged`, `--worktree`) or standalone-file session reviews bytes frozen at the moment the session starts. Later edits to those files do not change what is displayed until you refresh. If a file changes while the snapshot is being captured, Loopnote tells you explicitly rather than showing a mixed or partial version.

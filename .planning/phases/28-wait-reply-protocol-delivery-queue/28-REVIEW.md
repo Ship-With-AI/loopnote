@@ -27,7 +27,8 @@ findings:
   warning: 3
   info: 3
   total: 6
-status: issues_found
+status: fixed
+fixed: 2026-12-03T02:55:00Z
 ---
 
 # Phase 28: Code Review Report
@@ -91,6 +92,22 @@ if (input.signal?.aborted) {
 **File:** `src/server/conversation.ts:136,206-212,291-297`
 **Issue:** `log: LogEntry[]` only shrinks in `recordReset` (a draft-recovery reset). Every accepted `comment`/`reply`/`resolved`/`reopened` mutation for the rest of the attached session's life appends an entry that is never removed, even once every waiter's cursor has moved past it (there is no "drop entries below the lowest live cursor" step). Each entry is small (`revision: number`, `kind: string`, `threadId: string`), and attached sessions are short-lived processes, so this is bounded in practice, not unbounded in the sense of a true leak — flagging per the explicit review focus, not as a defect requiring a fix in this phase.
 **Fix:** None required now; if a future phase supports very long-lived or very high-volume sessions, consider trimming `log` entries whose revision is `<= ackedCursor` once no waiter's own `cursor` is below that point either.
+
+## Fixes
+
+All six findings are addressed, plus `28-SECURITY.md`'s open `T-28-23`. Commits:
+`8efb0fe` (summary corrections), `603d346` (code + regression tests), and this report's own
+commit. Full detail in `28-REVIEW-FIX.md`.
+
+| ID | Disposition | Where |
+|---|---|---|
+| WR-01 | fixed | `src/server/conversation.ts` — `wait()` returns `undefined` immediately when `input.signal` is already aborted on entry: no timer, no abort listener, no waiter-set entry. Regression test: `tests/unit/conversation-log.test.ts`, `describe('abort handling (D-12, WR-01)')`. |
+| WR-02 | fixed (docs) | `28-04-SUMMARY.md` — the liveness agent-token denial now cites `tests/api/conversation-liveness.test.ts:488-501` (denial at `:495-500`); the false "extended `BROWSER_ROUTES` table" claim is removed from both the route paragraph and the verification-run bullet. |
+| WR-03 | fixed (docs) | `28-04-SUMMARY.md` — the CLI exit-status matrix was re-derived from `src/cli/agent-commands.ts` + `src/cli/run.ts` and made exhaustive: `conflictExhausted` → `reply` exit 1, an unopenable `--body-file` → `reply` exit 2, plus the previously unlisted `--help` exit-0 rows, the stdout-write-failure path, the Commander error codes (verified against the built binary), the "`--timeout` omitted is not an error" correction, and the unmapped unhandled-rejection exit. |
+| IN-01 | fixed (docs) | `tests/e2e/agent-wait-reply.spec.ts:314-319` and `28-04-SUMMARY.md` — the post-reply peek is described as what it is: a cursor-0 call that returns at once on the fast path with the developer comment re-delivered, not an empty `events` array. Test behaviour unchanged (only its `cursor` was ever used). |
+| IN-02 | fixed (docs) | Accepted as a tested, documented behaviour change; the `./wait` escape was missing from user-facing docs, so one line was added to `README.md` ("Review standalone files") and `docs/usage.md` ("Standalone-file review"). No code change. |
+| IN-03 | accepted | Same risk as `28-SECURITY.md`'s `T-28-24`, already accepted there (grow-only log bounded by `MAX_REPLIES_PER_THREAD` × developer-created threads, entries ~3 small fields, reset on draft recovery, session-scoped process). No code change. |
+| T-28-23 | fixed | `src/server/conversation.ts` — `MAX_CONCURRENT_WAITERS = 4` (exported beside the other bounds). Admission past the cap releases the oldest held waiter with `idle` on its own cursor, then admits the newcomer. Tests: `tests/unit/conversation-log.test.ts` ("concurrent waiter admission cap (T-28-23)", two cases) and `tests/api/agent-wait.test.ts` ("concurrent wait admission over HTTP (T-28-23)"). Bound documented in `28-04-SUMMARY.md`'s protocol section. Re-verification of the threat row belongs to the security auditor; `28-SECURITY.md` is intentionally untouched here. |
 
 ---
 
