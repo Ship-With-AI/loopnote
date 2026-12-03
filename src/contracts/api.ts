@@ -466,6 +466,28 @@ export const AgentReplyResultSchema = z
 export type AgentReplyRequest = z.infer<typeof AgentReplyRequestSchema>;
 export type AgentReplyResult = z.infer<typeof AgentReplyResultSchema>;
 
+// D-09/D-16: data only, for Phase 29's browser-token liveness route — no cursor, no token,
+// no rendering decisions. `lastCheckedAt` is absent until the first `wait` call arrives.
+export const ConversationLivenessSchema = z
+  .strictObject({
+    lastCheckedAt: z.string().datetime().optional(),
+    inFlight: z.number().int().nonnegative(),
+    threads: z
+      .array(
+        z
+          .strictObject({
+            commentId: CommentIdSchema,
+            received: z.boolean(),
+            awaitingAnswer: z.boolean(),
+          })
+          .readonly(),
+      )
+      .readonly(),
+  })
+  .readonly();
+
+export type ConversationLiveness = z.infer<typeof ConversationLivenessSchema>;
+
 export const SessionSupportCapabilitySchema = z
   .strictObject({ enabled: z.literal(true) })
   .readonly();

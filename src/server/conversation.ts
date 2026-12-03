@@ -1,9 +1,11 @@
 import {
   AgentReplyResultSchema,
   AgentWaitResponseSchema,
+  ConversationLivenessSchema,
   type AgentReplyResult,
   type AgentWaitResponse,
   type ConversationEvent,
+  type ConversationLiveness,
   type ConversationThread,
 } from '../contracts/api.js';
 import type { ReplyAuthor, ReviewDraftV1 } from '../contracts/draft.js';
@@ -56,6 +58,7 @@ export type ConversationCoordinator = Readonly<{
   wait: (input: WaitInput) => Promise<AgentWaitResponse | undefined>;
   reply: (input: ReplyInput) => Promise<AgentReplyResult>;
   endAllWaiters: () => Promise<void>;
+  liveness: () => Promise<ConversationLiveness>;
 }>;
 
 export type CreateConversationCoordinatorOptions = Readonly<{
@@ -118,6 +121,15 @@ function deriveEventKind(
   }
 }
 
+// D-10: a thread counts as waiting for an agent answer when it is open and its most recent
+// message is developer-authored; a thread with no replies at all is still waiting (the
+// opening comment itself is the unanswered message). An agent reply or a resolve clears it.
+function isAwaitingAgentAnswer(comment: ReviewDraftV1['comments'][number]): boolean {
+  if (comment.state !== 'open') return false;
+  const lastReply = comment.replies?.at(-1);
+  return lastReply === undefined || lastReply.author === 'developer';
+}
+
 export function createConversationCoordinator(
   options: CreateConversationCoordinatorOptions,
 ): ConversationCoordinator {
@@ -125,6 +137,13 @@ export function createConversationCoordinator(
   const waiters = new Set<Waiter>();
   let revision = 0;
   let ended = false;
+  // D-09: stamped at the start of every `wait` call, before the terminal gate and before the
+  // fast path, so a wait held open for its full timeout never makes the agent look idle for
+  // that whole period. `ackedCursor` only ever moves forward within one revision line: raised
+  // to the supplied cursor clamped to the observed revision, so an out-of-range `--after`
+  // (e.g. `Number.MAX_SAFE_INTEGER`) acknowledges nothing beyond what already exists.
+  let lastCheckedAt: string | undefined;
+  let ackedCursor = 0;
 
   // Builds at most one response for a non-empty entry slice: hydrates every distinct thread the
   // first `MAX_EVENTS_PER_RESPONSE` entries name in one call (D-06's one-thread-per-response
@@ -273,11 +292,14 @@ export function createConversationCoordinator(
     if (ended) return;
     log = [];
     revision = draft.revision;
+    ackedCursor = draft.revision;
     for (const waiter of waiters) waiter.resolve('events');
   }
 
   async function wait(input: WaitInput): Promise<AgentWaitResponse | undefined> {
+    lastCheckedAt = new Date().toISOString();
     const suppliedCursor = input.after ?? 0;
+    ackedCursor = Math.max(ackedCursor, Math.min(suppliedCursor, revision));
     if (ended || options.isTerminal()) {
       return AgentWaitResponseSchema.parse({ status: 'ended', cursor: suppliedCursor });
     }
@@ -333,5 +355,29 @@ export function createConversationCoordinator(
     await Promise.all(pending.map((waiter) => waiter.settled));
   }
 
-  return Object.freeze({ recordAccepted, recordReset, wait, reply, endAllWaiters });
+  // D-09/D-16: derived, never stored — per-thread receipt is the comparison of that thread's
+  // own highest logged event revision against the acknowledged cursor, and the in-flight count
+  // reads the waiter set itself rather than a second counter that can drift.
+  async function liveness(): Promise<ConversationLiveness> {
+    const load = await options.draftStore.loadState();
+    const comments = load.kind === 'current' ? load.draft.comments : [];
+    const maxRevisionByThread = new Map<string, number>();
+    for (const entry of log) {
+      const current = maxRevisionByThread.get(entry.threadId);
+      if (current === undefined || entry.revision > current) {
+        maxRevisionByThread.set(entry.threadId, entry.revision);
+      }
+    }
+    return ConversationLivenessSchema.parse({
+      ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
+      inFlight: waiters.size,
+      threads: comments.map((comment) => ({
+        commentId: comment.id,
+        received: (maxRevisionByThread.get(comment.id) ?? -1) <= ackedCursor,
+        awaitingAnswer: isAwaitingAgentAnswer(comment),
+      })),
+    });
+  }
+
+  return Object.freeze({ recordAccepted, recordReset, wait, reply, endAllWaiters, liveness });
 }

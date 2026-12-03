@@ -17,6 +17,7 @@ import {
   PatchStatusResponseSchema,
   AgentSessionResponseSchema,
   AgentWaitResponseSchema,
+  ConversationLivenessSchema,
   AgentReplyRequestSchema,
   AgentReplyResultSchema,
   type AgentReplyResult,
@@ -262,6 +263,27 @@ export function registerSessionRoutes(app: FastifyInstance, capabilities: Capabi
         }
         const result = await capabilities.conversation!.reply(input.data);
         return agentReplyResponse(reply, result);
+      },
+    );
+  }
+
+  // D-09/D-16: deliberately outside the /api/agent prefix so security.ts's classifier checks
+  // this against the browser token, never the agent token (T-28-17) — Phase 29 renders this,
+  // the agent itself never reads it.
+  if (capabilities.conversation !== undefined) {
+    app.get<{ Querystring: Record<string, never> }>(
+      '/api/conversation/liveness',
+      { schema: { querystring: EMPTY_QUERY_SCHEMA } },
+      async (request, reply) => {
+        if (
+          Object.keys(request.query).length !== 0
+          || request.body !== undefined
+          || request.headers['content-length'] !== undefined
+          || request.headers['content-type'] !== undefined
+        ) {
+          return unavailable(reply, 400);
+        }
+        return ConversationLivenessSchema.parse(await capabilities.conversation!.liveness());
       },
     );
   }
