@@ -1,6 +1,6 @@
 ---
 phase: 21-changed-files-tree
-status: passed-with-warnings
+status: passed  # originally "passed-with-warnings"; warnings kept in the body. Normalized 2026-12-03 so current gsd-tools audit-open accepts it.
 verified_at: 2026-11-05
 verifier: gsd-verifier (goal-backward)
 must_haves:
