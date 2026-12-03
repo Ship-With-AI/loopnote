@@ -4,6 +4,8 @@ import type { SessionFile } from '../../src/contracts/api.js';
 import { createExactPath, type ExactPath } from '../../src/domain/path-bytes.js';
 import type { VisibleFileTreeLeaf } from '../../src/web/model/file-tree.js';
 import {
+  countWaitingRows,
+  filterToWaitingRows,
   projectCommentsTabFileGroups,
   type CommentsTabFileGroup,
 } from '../../src/web/model/comments-tab-groups.js';
@@ -50,6 +52,8 @@ function comment(overrides: Partial<WorkspaceComment> & { id: string; fileId: st
     createdAt: overrides.createdAt ?? '2026-07-22T00:00:00.000Z',
     status: overrides.status ?? 'verified',
     recordedAnchor: overrides.recordedAnchor ?? ({} as WorkspaceComment['recordedAnchor']),
+    ...(overrides.replies === undefined ? {} : { replies: overrides.replies }),
+    ...(overrides.resolvedAt === undefined ? {} : { resolvedAt: overrides.resolvedAt }),
   });
 }
 
@@ -204,5 +208,178 @@ describe('projectCommentsTabFileGroups', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('comments-tab row replies, waiting flag and new-reply flag (THREAD-10, THREAD-14, AGENT-10)', () => {
+  test('a comment with replies carries them on the row, in creation order', () => {
+    const rows = [fileRow('file-a')];
+    const replies = [
+      { id: 'r1', author: 'developer' as const, body: 'first', createdAt: '2026-07-22T00:01:00.000Z' },
+      { id: 'r2', author: 'agent' as const, body: 'second', createdAt: '2026-07-22T00:02:00.000Z' },
+    ];
+    const comments = [comment({ id: 'c1', fileId: 'file-a', replies })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.replies).toEqual(replies);
+  });
+
+  test('a comment with no replies carries an empty list, not undefined', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({ id: 'c1', fileId: 'file-a' })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.replies).toEqual([]);
+  });
+
+  test('an open comment with no replies is waiting (newest message is the developer\'s own comment)', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({ id: 'c1', fileId: 'file-a', state: 'open' })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.waiting).toBe(true);
+  });
+
+  test('an open comment whose newest reply is agent-authored is not waiting', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({
+      id: 'c1',
+      fileId: 'file-a',
+      state: 'open',
+      replies: [{ id: 'r1', author: 'agent' as const, body: 'answer', createdAt: '2026-07-22T00:01:00.000Z' }],
+    })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.waiting).toBe(false);
+  });
+
+  test('a resolved comment is never waiting', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({ id: 'c1', fileId: 'file-a', state: 'resolved' })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.waiting).toBe(false);
+  });
+
+  test('a resolved comment with a reply newer than resolvedAt shows the new-reply flag', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({
+      id: 'c1',
+      fileId: 'file-a',
+      state: 'resolved',
+      resolvedAt: '2026-07-22T00:01:00.000Z',
+      replies: [{ id: 'r1', author: 'agent' as const, body: 'one more thing', createdAt: '2026-07-22T00:02:00.000Z' }],
+    })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.newReply).toBe(true);
+  });
+
+  test('a resolved comment with a reply older than resolvedAt does not show the new-reply flag', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({
+      id: 'c1',
+      fileId: 'file-a',
+      state: 'resolved',
+      resolvedAt: '2026-07-22T00:03:00.000Z',
+      replies: [{ id: 'r1', author: 'agent' as const, body: 'before resolve', createdAt: '2026-07-22T00:02:00.000Z' }],
+    })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.newReply).toBe(false);
+  });
+
+  test('an open comment never shows the new-reply flag, regardless of replies', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [comment({
+      id: 'c1',
+      fileId: 'file-a',
+      state: 'open',
+      replies: [{ id: 'r1', author: 'agent' as const, body: 'answer', createdAt: '2026-07-22T00:01:00.000Z' }],
+    })];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(groups[0]!.rows[0]!.newReply).toBe(false);
+  });
+
+  test('ordering, bucketing and grouping are unchanged from today for a draft with no replies', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [
+      comment({ id: 'c-resolved', fileId: 'file-a', state: 'resolved', status: 'verified' }),
+      comment({ id: 'c-open', fileId: 'file-a', state: 'open', status: 'verified' }),
+    ];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(summarize(groups)).toEqual([
+      {
+        fileId: 'file-a',
+        rows: [
+          { commentId: 'c-open', bucket: 'open' },
+          { commentId: 'c-resolved', bucket: 'resolved' },
+        ],
+      },
+    ]);
+  });
+});
+
+describe('countWaitingRows', () => {
+  test('equals the number of rows whose waiting flag is set, across every file group', () => {
+    const rows = [fileRow('file-a'), fileRow('file-b')];
+    const comments = [
+      comment({ id: 'c-waiting-1', fileId: 'file-a', state: 'open' }),
+      comment({ id: 'c-not-waiting', fileId: 'file-a', state: 'resolved' }),
+      comment({ id: 'c-waiting-2', fileId: 'file-b', state: 'open' }),
+    ];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+
+    expect(countWaitingRows(groups)).toBe(2);
+  });
+
+  test('is 0 for an empty list of groups', () => {
+    expect(countWaitingRows([])).toBe(0);
+  });
+});
+
+describe('filterToWaitingRows', () => {
+  test('drops rows whose waiting flag is clear and drops any file group left with no rows', () => {
+    const rows = [fileRow('file-a'), fileRow('file-b')];
+    const comments = [
+      comment({ id: 'c-waiting', fileId: 'file-a', state: 'open' }),
+      comment({ id: 'c-not-waiting', fileId: 'file-a', state: 'resolved' }),
+      comment({ id: 'c-also-not-waiting', fileId: 'file-b', state: 'resolved' }),
+    ];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+    const filtered = filterToWaitingRows(groups);
+
+    expect(filtered.map((group) => group.leaf.fileId)).toEqual(['file-a']);
+    expect(filtered[0]!.rows.map((row) => row.comment.id)).toEqual(['c-waiting']);
+  });
+
+  test('preserves row order within a surviving group', () => {
+    const rows = [fileRow('file-a')];
+    const comments = [
+      comment({ id: 'c-line-9', fileId: 'file-a', state: 'open', line: 9 }),
+      comment({ id: 'c-line-1', fileId: 'file-a', state: 'open', line: 1 }),
+    ];
+
+    const groups = projectCommentsTabFileGroups(comments, rows);
+    const filtered: readonly CommentsTabFileGroup[] = filterToWaitingRows(groups);
+
+    expect(filtered[0]!.rows.map((row) => row.comment.id)).toEqual(['c-line-1', 'c-line-9']);
+  });
+
+  test('returns [] for an empty list of groups', () => {
+    expect(filterToWaitingRows([])).toEqual([]);
   });
 });
