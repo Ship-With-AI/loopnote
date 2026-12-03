@@ -35,6 +35,7 @@ const props = defineProps<{
   attachedFailure?: FinishReviewResult;
   unsavedInlineComposerFile?: Readonly<{ fileId: string; display: string }>;
   isExactPatch?: boolean;
+  waitingThreadCount?: number;
   pending?: ReviewPendingOperation | null;
   conflict?: Readonly<{ expectedRevision: number; actualRevision: number }> | null;
 }>();
@@ -307,6 +308,7 @@ watch(() => props.exportState.phase, (phase) => {
           :summary="summary"
           :comments="comments"
           :ignore-status="exportState.ignoreStatus"
+          :waiting-thread-count="waitingThreadCount"
         />
         <section v-if="hasUnsavedText" class="inline-notice inline-notice--warning" aria-labelledby="export-unsaved-heading">
           <UiIcon name="warning" class="inline-notice__icon" />

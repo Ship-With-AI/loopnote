@@ -24,6 +24,7 @@ defineProps<{
   attachedFailure?: FinishReviewResult;
   unsavedInlineComposerFile?: Readonly<{ fileId: string; display: string }>;
   isExactPatch?: boolean;
+  waitingThreadCount?: number;
   pending?: ReviewPendingOperation | null;
   conflict?: Readonly<{ expectedRevision: number; actualRevision: number }> | null;
 }>();
@@ -57,6 +58,7 @@ const emit = defineEmits<{
     :attached-failure="attachedFailure"
     :unsaved-inline-composer-file="unsavedInlineComposerFile"
     :is-exact-patch="isExactPatch"
+    :waiting-thread-count="waitingThreadCount"
     :pending="pending"
     :conflict="conflict"
     @export="emit('export')"

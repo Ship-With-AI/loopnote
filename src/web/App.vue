@@ -269,6 +269,11 @@ const livenessDisplay = computed<LivenessDisplay>(() => {
     ticker.now.value,
   );
 });
+const waitingThreadCount = computed<number | undefined>(() => {
+  const payload = conversationLivenessPayload.value;
+  if (payload === undefined) return undefined;
+  return payload.threads.filter((thread) => thread.awaitingAnswer).length;
+});
 const previousLivenessDisplay = shallowRef<LivenessDisplay>();
 
 // AGENT-10/D-09: one announcement per actual listening-state flip, through
@@ -2153,6 +2158,7 @@ onBeforeUnmount(() => {
           :attached-failure="attachedResult"
           :mutation-locked="attachedMutationLocked"
           :is-exact-patch="isExactPatchSession"
+          :waiting-thread-count="waitingThreadCount"
           :export-supported="!isUncommittedSession || isStandaloneSession"
           @close="closePanel"
           @update:active-tab="selectPanelTab"

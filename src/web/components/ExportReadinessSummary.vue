@@ -12,6 +12,7 @@ const props = defineProps<{
   summary: string;
   comments: readonly WorkspaceComment[];
   ignoreStatus: LoopnoteIgnoreStatus | null;
+  waitingThreadCount?: number;
 }>();
 
 const actionableCount = computed(() => props.comments.filter((comment) => comment.state === 'open' && comment.status === 'verified').length);
@@ -49,6 +50,13 @@ const ignoreStatusPresentation = computed(() => {
     <div class="inline-notice__content">
       <h4 id="export-attention-heading">{{ attentionCount }} comments need reviewer attention</h4>
       <p>Stale or unavailable anchors will be exported as non-actionable records. An applying agent is instructed not to guess or relocate them.</p>
+    </div>
+  </section>
+  <section v-if="(waitingThreadCount ?? 0) > 0" class="inline-notice" aria-labelledby="export-waiting-heading">
+    <UiIcon name="information" class="inline-notice__icon" />
+    <div class="inline-notice__content">
+      <h4 id="export-waiting-heading">{{ waitingThreadCount }} thread{{ waitingThreadCount === 1 ? '' : 's' }} still waiting for the agent</h4>
+      <p>The agent has not answered {{ waitingThreadCount === 1 ? 'this thread' : 'these threads' }} yet. This never blocks export or finish — act on it or ignore it.</p>
     </div>
   </section>
 </template>

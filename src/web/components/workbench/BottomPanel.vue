@@ -44,6 +44,7 @@ const props = withDefaults(
     readonly unsavedInlineComposerFile?: Readonly<{ fileId: string; display: string }>;
     readonly mutationLocked?: boolean;
     readonly isExactPatch?: boolean;
+    readonly waitingThreadCount?: number;
     readonly exportSupported?: boolean;
     readonly activeTab?: PanelTab;
     readonly conversation?: boolean;
@@ -210,6 +211,7 @@ defineExpose({ focusActiveTab });
         :attached-failure="attachedFailure"
         :unsaved-inline-composer-file="unsavedInlineComposerFile"
         :is-exact-patch="isExactPatch"
+        :waiting-thread-count="waitingThreadCount"
         :pending="pending"
         :conflict="conflict"
         @cancel="emit('cancelExport')"
