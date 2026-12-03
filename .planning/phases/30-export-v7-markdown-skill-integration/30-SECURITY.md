@@ -1,15 +1,15 @@
 ---
 phase: 30
-status: OPEN_THREATS
+status: SECURED
 asvs_level: 1
 block_on: high
-threats_open: 1
+threats_open: 0
 audited: 2026-12-03
 ---
 
 # Phase 30 Security Audit — Export V7, Markdown & Skill Integration
 
-**Threats Closed:** 26/27 (T-30-20 reopened by CR-01 — see addendum)
+**Threats Closed:** 27/27 (T-30-20 reopened by CR-01, re-closed by `1e502344` — see addendum)
 **ASVS Level:** 1 (per each plan's `<threat_model>` ASVS L1 scope declaration; no `<config>` override found)
 **block_on:** high (default — no `<config>` block found in any 30-0N-PLAN.md)
 
@@ -36,7 +36,7 @@ audited: 2026-12-03
 | T-30-17 | Tampering | medium | mitigate | `src/server/capabilities.ts` — `conversation.deliveryProjection()` called inside each scope's `prepare`, beside anchor verification, before the frozen revision's bytes are produced — same transaction, not sampled later. |
 | T-30-18 | Information disclosure | medium | mitigate | `src/server/capabilities.ts` — every V7 `prepare`/`finalize` `catch` block returns the generic `{ kind: 'canonicalizationFailure' as const }` with no body/field interpolated. |
 | T-30-19 | Spoofing | high | mitigate | `src/server/capabilities.ts` — `options.conversationCapable === true && conversation !== undefined` gates every V7 builder call; the `else` branch calls the unchanged V2/V3/V5/V6 builder (no `conversation` member exists in those schemas at all). Verified: `tests/api/conversation-export.test.ts` 18/18 pass (ran), incl. 4 explicit "did not opt in still delivers V{2,3,5,6}... with no conversation or reply field" cases. |
-| T-30-20 | Tampering | high | mitigate | **REOPENED by CR-01 (see addendum below) — not closed.** Original evidence (still true for reply/comment bodies only): `src/export/render-review-markdown.ts:5-14` `fenceFor()`; `appendFencedData` applied in `appendComment:44`, `appendConversation:59,65`. Missed: `:270`'s "Unanswered at Finish" bullet interpolates `file.path.utf8` raw inside a single-backtick span, unfenced. |
+| T-30-20 | Tampering | high | mitigate | **CLOSED** (reopened by CR-01, re-closed `1e502344` — see addendum). `src/export/render-review-markdown.ts:5-14` `fenceFor()`; `appendFencedData` now applied to every attacker-controllable free-text field in the file: `appendAnchor:28,29,34`, `appendComment:44`, `appendConversation:59,65`, summary `:212`, Open-actionable-requests path `:225`, Unanswered-at-Finish path `:270` (fixed). `comment.id`/`file.id` stay inline — both schema-regex-constrained (`comment_<uuid>`, `file_<43-char>`), no Markdown-breaking bytes possible. Every other inline `${...}` traced is a schema-constrained enum/hex-regex/number/datetime, never free text. |
 | T-30-21 | Tampering | high | mitigate | `grep -n "Date\.\|Intl\.\|toLocale" src/export/render-review-markdown.ts` → no matches; renderer reads only document-carried ISO timestamps. Verified: determinism test ("rendering the same V7 canonical bytes twice produces the identical string") re-run, passing. |
 | T-30-22 | Information disclosure | medium | mitigate | `src/cli/run.ts:1079-1081` — `sessionId = session_${randomBytes(16)...}` is a bare non-secret identifier; `agentToken = randomBytes(32).toString('base64url')` is the actual bearer secret used in `Authorization: Bearer` (`:672`, `:1123`). Neither `agentToken` nor any `token` field appears anywhere in `review-export.ts`/`draft.ts`/`render-review-markdown.ts` (grep: no matches). `ConversationMetadataSchema` (`draft.ts:752-757`) carries only `sessionId`+`lastCheckedAt`. |
 | T-30-23 | Denial of service | medium | mitigate | `tests/e2e/agent-ready-export.spec.ts` — `waitForAttachedExit`/`stopGeneratedCli` await the real `'exit'` event (`:214-221`, `:282-291`); the 25ms `setTimeout`s in `waitForAttachedLoopbackUrl`/`waitForAttachedRejectionWithoutLoopbackUrl` are poll intervals inside a 10s-deadline loop that re-checks `child.exitCode`/stderr content each iteration, not the sync primitive itself. The two `setTimeout(..., 500)` instances (`:1154`, `:1207`) run *after* `waitForAttachedExit` already resolved — used only to prove post-exit stdout stability, not to await exit. |
@@ -83,7 +83,9 @@ renderer. Every place the renderer interpolates untrusted data (per-field, per-s
 grepped and read — `git grep -n 'file\.path\.\|comment\.body\|reply\.body\|\.id}' <renderer>` before marking an
 injection threat CLOSED — not inferred from "the helper exists and one call site tests it."
 
-Fix30 is patching `render-review-markdown.ts:270` to route `file.path` through `appendFencedData` (or an
-equivalent inline-safe escape). This file will be re-closed once that fix is verified.
+Fix30 patched this in `1e502344`: `file.path` is now routed through `appendFencedData`, grouped per file
+(mirroring "Open actionable requests"); `comment.id` stays inline since it is schema-constrained.
 
-**threats_open:** 1
+**Re-closure (2026-12-03):** full `${...}` interpolation re-trace of `render-review-markdown.ts` (every site, not just the CR-01 line) confirms every attacker-controllable free-text field (`comment.body`, `reply.body`, `anchor.selectedText`, `anchor.context[].text`, `summary.markdown`, `standalone.originalArguments`, `pathspecs`, every `file.path`/`anchor.path`/`digest.path`) now routes through `appendFencedData`; every remaining inline interpolation (`comment.id`, `file.id`, OIDs, sha256 digests, enum `.kind`/`.status`/`.state`/`.reason`, `createdAt`/`exportedAt`/`observedAt` datetimes, counts, booleans) is schema-regex/enum/datetime-constrained and cannot carry a backtick, newline, or control byte. `tests/unit/review-markdown.test.ts` re-run: 21/21 pass, incl. the new CR-01 regression (hostile path with a triple-backtick run, a line break and a `\u0007` control byte — asserts no injected `##` heading survives, the hostile text appears only inside a `` ````text `` fenced block, and the render is still deterministic across two calls).
+
+**threats_open:** 0
