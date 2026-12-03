@@ -236,7 +236,7 @@ export function createSessionClient(environment: SessionClientEnvironment = {}):
         throw new SessionClientError('draft', DRAFT_UNAVAILABLE_MESSAGE);
       }
       const result = DraftMutationResultSchema.safeParse(
-        await requestJson('/api/draft/mutations', 'POST', 'draft', payload.data, [404, 409, 500]),
+        await requestJson('/api/draft/mutations', 'POST', 'draft', payload.data, [403, 404, 409, 500]),
       );
       if (!result.success) {
         throw new SessionClientError('draft', DRAFT_UNAVAILABLE_MESSAGE);
