@@ -377,10 +377,10 @@ test('adds a comment from a rendered block and sees its full source range anchor
     expect((await addResponse).status()).toBe(201);
     await expect(composer).toHaveCount(0);
 
-    const renderedComment = page.locator('.rendered-markdown .conversation-card.inline-accepted-comment');
+    const renderedComment = page.locator('.rendered-markdown .comment-thread');
     await expect(renderedComment).toBeVisible();
-    await expect(renderedComment.locator('.conversation-card__identity')).toContainText('docs/preview.md');
-    await expect(renderedComment.locator('.conversation-card__identity')).toContainText('Head · paragraph');
+    await expect(renderedComment).toHaveAttribute('aria-label', 'Comment thread, docs/preview.md, Head line 7');
+    await expect(renderedComment.getByRole('textbox', { name: 'Reply to thread' })).toHaveCount(0);
     await expect(renderedComment.locator('.conversation-card__body')).toContainText(commentBody);
 
     // Switch back to Source and confirm the same comment reopens as an independent

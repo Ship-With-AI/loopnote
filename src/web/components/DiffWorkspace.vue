@@ -187,6 +187,7 @@ function unmountThread(commentId: string): void {
   const node = renderedThreadNodes.get(commentId);
   if (node !== undefined) {
     render(null, node);
+    node.remove();
   }
   renderedThreadNodes.delete(commentId);
   threadZoneHeights.delete(commentId);
@@ -223,22 +224,38 @@ function renderThreads(): void {
   }
 
   for (const commentId of diff.toCreate) {
-    if (adapter === undefined) continue;
-    const comment = liveComments.find((candidate) => candidate.id === commentId);
-    if (comment === undefined) continue;
-    const node = adapter.createThread(comment.id, {
-      fileId: props.content.fileId,
-      side: comment.side,
-      line: comment.line,
-      endLine: comment.recordedAnchor.endLine,
-    });
-    renderedThreadNodes.set(comment.id, node);
+    renderedThreadNodes.set(commentId, document.createElement('div'));
   }
 
-  for (const commentId of [...diff.toCreate, ...diff.toKeep]) {
-    const comment = liveComments.find((candidate) => candidate.id === commentId);
-    const node = renderedThreadNodes.get(commentId);
-    if (comment === undefined || node === undefined) continue;
+  // Move the same Vue mount between views: a reply draft belongs to the thread,
+  // not its Monaco widget or Markdown block. Never reinsert it on a poll tick.
+  const tails = new Map<HTMLElement, HTMLElement>();
+  for (const comment of liveComments) {
+    const commentId = comment.id;
+    const node = renderedThreadNodes.get(commentId)!;
+    if (props.mode === 'rendered') {
+      const onSide = props.singlePaneSide === undefined || props.singlePaneSide === comment.side;
+      const block = onSide && comment.status === 'verified' ? paneFor(comment.side)?.blockForLine(comment.line) : undefined;
+      if (block === undefined) {
+        node.remove();
+        continue;
+      }
+      const anchor = tails.get(block) ?? block;
+      if (anchor.nextElementSibling !== node) {
+        node.className = 'rendered-markdown__annotation rendered-markdown__thread';
+        anchor.after(node);
+      }
+      tails.set(block, node);
+    } else if (!node.isConnected) {
+      if (adapter === undefined) continue;
+      node.className = '';
+      adapter.createThread(commentId, {
+        fileId: props.content.fileId,
+        side: comment.side,
+        line: comment.line,
+        endLine: comment.recordedAnchor.endLine,
+      }).append(node);
+    }
     render(h(CommentThread, {
       comment,
       path: props.path,
@@ -260,9 +277,7 @@ function renderThreads(): void {
       onSaveEdit: () => emit('saveCommentEdit', comment.id),
       onCancelEdit: () => emit('cancelCommentEdit', comment.id),
     }), node);
-    void nextTick(() => {
-      resizeThreadZoneToContent(commentId, node);
-    });
+    if (props.mode === 'source') void nextTick(() => resizeThreadZoneToContent(commentId, node));
   }
 }
 
@@ -371,12 +386,16 @@ function addComment(target: AnchorAffordanceTarget): void {
 
 function focusComment(commentId: string): void {
   void nextTick(() => {
-    host.value?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(commentId)}"] .thread-header`)?.focus();
+    renderedThreadNodes.get(commentId)?.querySelector<HTMLElement>('.thread-header')?.focus();
   });
 }
 
 
 function revealComment(side: DiffSide, line: number, endLine?: number): void {
+  if (props.mode === 'rendered') {
+    paneFor(side)?.scrollToRange(line, endLine ?? line);
+    return;
+  }
   adapter?.revealAnchor({ fileId: props.content.fileId, side, line, endLine });
   void nextTick(renderAnnotation);
   void nextTick(renderThreads);
@@ -386,11 +405,14 @@ function focusEditorAtAnchor(side: DiffSide, line: number): void {
   adapter?.focusAnchor(side, line);
 }
 
-function scrollToHeading(side: DiffSide, start: number, end: number): void {
-  const pane = props.singlePaneSide !== undefined
+function paneFor(side: DiffSide) {
+  return props.singlePaneSide !== undefined
     ? singlePanePaneRef.value
     : side === 'base' ? basePaneRef.value : headPaneRef.value;
-  pane?.scrollToRange(start + 1, end);
+}
+
+function scrollToHeading(side: DiffSide, start: number, end: number): void {
+  paneFor(side)?.scrollToRange(start + 1, end);
 }
 
 defineExpose({ focusComment, focusEditorAtAnchor, layout, nextChange, previousChange, revealComment, scrollToHeading });
@@ -428,11 +450,18 @@ watch(() => [props.composer, props.comments, props.mutationsLocked] as const, ()
   void nextTick(renderAnnotation);
 }, { deep: true });
 
-watch(() => [props.comments, props.collapsedByCommentId, props.editingCommentId, props.commentBuffers] as const, renderThreads);
+watch(() => [
+  props.comments, props.collapsedByCommentId, props.editingCommentId, props.commentBuffers,
+  props.mutationsLocked, props.conversation, props.conversationUnavailable, props.undoRaceNoticeCommentIds, props.sendReply,
+] as const, renderThreads, { flush: 'post' });
 
 watch(visibleSides, syncSideNames);
 watch(() => props.renderSideBySide, syncRenderSideBySide);
 watch(() => props.mode, () => {
+  if (props.mode === 'rendered') {
+    for (const id of renderedThreadNodes.keys()) adapter?.removeThread(id);
+    threadZoneHeights.clear();
+  }
   // v-show toggles the Monaco container's display between none/block; Monaco never
   // observes that transition on its own (ResizeObserver timing is not reliable enough
   // for anchor zones created while hidden), so force a relayout once the container is
@@ -449,8 +478,8 @@ watch(() => props.mode, () => {
     if (anchor !== undefined) {
       adapter?.setActiveAnchor(anchor);
       void nextTick(renderAnnotation);
-      void nextTick(renderThreads);
     }
+    renderThreads();
   });
 });
 

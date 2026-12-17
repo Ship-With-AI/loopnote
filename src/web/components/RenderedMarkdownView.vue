@@ -17,8 +17,6 @@ import {
   type HeadingEntry,
 } from '../model/rendered-markdown-blocks.js';
 import CommentComposer from './CommentComposer.vue';
-import PathText from './ui/PathText.vue';
-import ReviewStateBadge from './ui/ReviewStateBadge.vue';
 import RenderedOutline from './workbench/RenderedOutline.vue';
 
 const props = withDefaults(defineProps<{
@@ -108,7 +106,7 @@ let outlineResizeObserver: ResizeObserver | undefined;
 const programmaticScrollInFlight = ref(false);
 const html = computed(() => renderMarkdownPreview(props.content));
 
-const annotationNodes: HTMLElement[] = [];
+let composerNode: HTMLElement | undefined;
 let activeButton: HTMLButtonElement | undefined;
 let activeButtonBlock: HTMLElement | undefined;
 
@@ -165,17 +163,15 @@ function attachBlockInteractions(entry: RenderedBlockEntry): void {
   });
 }
 
-function clearAnnotations(): void {
-  for (const node of annotationNodes) {
-    render(null, node);
-    node.remove();
-  }
-  annotationNodes.length = 0;
+function clearComposer(): void {
+  if (composerNode === undefined) return;
+  render(null, composerNode);
+  composerNode.remove();
+  composerNode = undefined;
 }
 
-function firstOverlappingBlockIndex(line: number): number | undefined {
-  const index = blocks.value.findIndex((block) => block.start + 1 <= line && line <= block.end);
-  return index === -1 ? undefined : index;
+function blockForLine(line: number): HTMLElement | undefined {
+  return blocks.value.find((block) => block.start + 1 <= line && line <= block.end)?.element;
 }
 
 function applyMarkers(): void {
@@ -195,53 +191,20 @@ function applyMarkers(): void {
   }
 }
 
-function mountAnnotation(afterElement: HTMLElement): HTMLElement {
-  const node = document.createElement('div');
-  node.className = 'rendered-markdown__annotation';
-  afterElement.after(node);
-  annotationNodes.push(node);
-  return node;
-}
-
-function renderAnnotations(): void {
-  clearAnnotations();
-
-  const matchingComments = props.comments.filter((comment) =>
-    comment.fileId === props.fileId && comment.side === props.side && comment.status === 'verified');
-  const insertAfter = new Map<number, HTMLElement>();
-  const sideWord = props.side === 'base' ? 'Base' : 'Head';
-
-  for (const comment of matchingComments) {
-    const blockIndex = firstOverlappingBlockIndex(comment.line);
-    if (blockIndex === undefined) continue;
-    const block = blocks.value[blockIndex];
-    const anchorElement = insertAfter.get(blockIndex) ?? block.element;
-    const node = mountAnnotation(anchorElement);
-    insertAfter.set(blockIndex, node);
-
-    render(h('section', { class: 'conversation-card inline-accepted-comment', 'data-comment-id': comment.id }, [
-      h('header', { class: 'conversation-card__header' }, [
-        h('h3', { tabindex: -1, class: 'conversation-card__identity' }, [
-          h(PathText, { display: props.path }),
-          h('span', ` · ${sideWord} · ${blockKindWord(block.contentElement)}`),
-        ]),
-        h('div', { class: 'conversation-card__badges' }, [
-          h(ReviewStateBadge, { kind: comment.state, label: comment.state === 'open' ? 'Open' : 'Resolved' }),
-          h(ReviewStateBadge, { kind: 'verified', label: 'Verified' }),
-        ]),
-      ]),
-      h('div', { class: 'conversation-card__body' }, [h('p', comment.body)]),
-      h('footer', { class: 'conversation-card__footer' }, [h('span', { class: 'comment-badge' }, 'Saved locally')]),
-    ]), node);
-  }
-
+function renderComposer(): void {
   const composer = props.composer;
-  if (composer === undefined || composer.side !== props.side) return;
-  const blockIndex = firstOverlappingBlockIndex(composer.line);
-  if (blockIndex === undefined) return;
-  const block = blocks.value[blockIndex];
-  const anchorElement = insertAfter.get(blockIndex) ?? block.element;
-  const node = mountAnnotation(anchorElement);
+  const block = composer?.side === props.side ? blockForLine(composer.line) : undefined;
+  if (composer === undefined || block === undefined) {
+    clearComposer();
+    return;
+  }
+  const node = composerNode ??= document.createElement('div');
+  node.className = 'rendered-markdown__annotation';
+  let anchor: Element = block;
+  while (anchor.nextElementSibling?.classList.contains('rendered-markdown__thread')) {
+    anchor = anchor.nextElementSibling;
+  }
+  if (anchor.nextElementSibling !== node) anchor.after(node);
 
   render(h(CommentComposer, {
     ...composer,
@@ -258,7 +221,7 @@ function renderAnnotations(): void {
 
 function buildBlocks(): void {
   removeActiveButton();
-  clearAnnotations();
+  clearComposer();
 
   const host = doc.value;
   if (host === undefined) return;
@@ -295,7 +258,7 @@ function buildBlocks(): void {
   host.replaceChildren(...Array.from(parsed.childNodes));
   blocks.value = entries;
   applyMarkers();
-  renderAnnotations();
+  renderComposer();
   emit('ready', props.fileId);
   void nextTick(syncOutline);
 }
@@ -348,7 +311,7 @@ function scrollToRange(startLine: number, endLine: number): void {
   });
 }
 
-defineExpose({ scrollToRange });
+defineExpose({ blockForLine, scrollToRange });
 
 onMounted(() => {
   buildBlocks();
@@ -362,7 +325,7 @@ onMounted(() => {
   }
 });
 watch(() => [props.content, props.fileId, props.side] as const, buildBlocks);
-watch(() => [props.comments, props.composer] as const, renderAnnotations, { deep: true });
+watch(() => [props.composer, props.mutationsLocked] as const, renderComposer, { deep: true });
 watch(() => props.changes, applyMarkers);
 watch(() => props.mutationsLocked, () => {
   if (activeButton !== undefined) activeButton.disabled = props.mutationsLocked === true;
@@ -372,7 +335,7 @@ onBeforeUnmount(() => {
   scroller.value?.removeEventListener('scroll', handleScroll);
   outlineResizeObserver?.disconnect();
   removeActiveButton();
-  clearAnnotations();
+  clearComposer();
 });
 </script>
 

@@ -346,3 +346,57 @@ test('a real agent process answers a browser-created comment through the real re
     await repository.cleanup();
   }
 });
+
+test('rendered Markdown keeps one live conversation per paragraph and table row across view switches', async ({ page }) => {
+  const repository = await createGitFixture({ markdownPreview: true });
+  const session = startSessionCli(repository);
+  try {
+    const descriptor = await readSessionDescriptor(await waitForSessionDescriptor(sessionsDirectoryFor(repository.root)));
+    if (descriptor === undefined) throw new Error('Expected a readable session descriptor');
+    await page.goto(await waitForSessionLoopbackUrl(session));
+    await page.getByRole('treeitem', { name: /preview\.md/ }).click();
+    await expect(page.locator('.monaco-diff-editor')).toBeVisible();
+    const rendered = page.getByRole('button', { name: 'Markdown rendered preview' });
+    await rendered.click();
+
+    for (const [kind, line] of [['paragraph', 7], ['table row', 16]] as const) {
+      const block = page.locator(`.rendered-markdown .rendered-block[data-start="${line - 1}"]`).last();
+      await block.hover();
+      await block.getByRole('button', { name: `Add comment · Head · ${kind}` }).click();
+      const composer = page.locator('.rendered-markdown .inline-comment-composer').filter({
+        has: page.getByRole('textbox', { name: 'Comment', exact: true }),
+      });
+      await composer.getByRole('textbox').fill(`Question on ${kind}`);
+      await composer.getByRole('button', { name: 'Add comment', exact: true }).click();
+      const thread = page.locator('.comment-thread').filter({ hasText: `Question on ${kind}` });
+      await expect(thread).toHaveCount(1);
+      await expect(page.locator(`.rendered-block[data-start="${line - 1}"] + .rendered-markdown__annotation .comment-thread`)).toContainText(`Question on ${kind}`);
+      const reply = thread.getByRole('textbox', { name: 'Reply to thread' });
+      const draft = `Follow-up on ${kind}`;
+      await reply.fill(draft);
+      await reply.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
+      const result = await postAgentReply(
+        `127.0.0.1:${descriptor.port}`, descriptor.agentToken, (await thread.getAttribute('data-comment-id'))!,
+        `reply_${randomUUID()}`, `Answer on ${kind}`,
+      );
+      expect(result.status).toBe(200);
+      await expect(thread.locator('.thread-message--agent')).toContainText(`Answer on ${kind}`);
+      await expect(reply).toBeFocused();
+      await expect(reply).toHaveValue(draft);
+      expect(await reply.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([2, 6]);
+
+      await page.getByRole('button', { name: 'Markdown source' }).click();
+      await expect(thread).toHaveCount(1);
+      await expect(reply).toHaveValue(draft);
+      await rendered.click();
+      await expect(thread).toHaveCount(1);
+      await expect(reply).toHaveValue(draft);
+      await thread.getByRole('button', { name: 'Send reply' }).click();
+      await expect(thread.locator('.thread-message').filter({ hasText: draft })).toBeVisible();
+      await expect(reply).toHaveValue('');
+    }
+  } finally {
+    await stopSessionCli(session);
+    await repository.cleanup();
+  }
+});
