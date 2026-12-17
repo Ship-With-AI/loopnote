@@ -4,10 +4,10 @@ milestone: v2.3
 milestone_name: Code Conversations
 status: Awaiting next milestone
 stopped_at: npm 2.3.0 published and verified; no next milestone started
-last_updated: "2026-12-03T18:00:00.000Z"
-last_activity: 2026-12-03
-last_activity_desc: Quick task 261203-fqq published verified npm 2.3.0; temporary release transports revoked
-state_head: b98454d4f18a501541faf24fc5a0814e2bca9780
+last_updated: "2026-12-17T17:00:44.165Z"
+last_activity: 2026-12-17
+last_activity_desc: Quick task 261217-osf verified two-way replies in rendered Markdown
+state_head: b630a5b5367eadddad52ab20333f071f5292849f
 progress:
   total_phases: 5
   completed_phases: 5
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-12-03)
 Phase: Milestone v2.3 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-03 — Completed quick task 261203-fqq: verified npm 2.3.0 publication from source bc84c956 through CI run 47082056591/1
+Last activity: 2026-12-17 — Completed quick task 261217-osf: verified two-way replies in rendered Markdown on paragraphs and table rows.
 
 
 ## Performance Metrics
@@ -306,6 +306,7 @@ None yet.
 | 261110-l0w | Rendered Markdown: default view for artifacts, adjustable reading width, sticky outline | 2026-11-10 | 0a0be96 | Verified | [261110-l0w-rendered-markdown-default-view-for-artif](./quick/261110-l0w-rendered-markdown-default-view-for-artif/) |
 | 261110-o9e | Publish verified Loopnote 2.2.0 through trusted npm workflow | 2026-11-10 | 801b351 | Verified | [261110-o9e-publish-verified-loopnote-2-2-0-through-](./quick/261110-o9e-publish-verified-loopnote-2-2-0-through-/) |
 | 261203-fqq | Publish verified Loopnote 2.3.0 through trusted npm workflow | 2026-12-03 | bc84c95 | Verified | [261203-fqq-publish-verified-loopnote-2-3-0-through-](./quick/261203-fqq-publish-verified-loopnote-2-3-0-through-/) |
+| 261217-osf | Fix rendered Markdown conversation threads | 2026-12-17 | b630a5b5 | Verified | [261217-osf-fix-rendered-markdown-conversation-threa](./quick/261217-osf-fix-rendered-markdown-conversation-threa/) |
 
 ## Deferred Items
 
